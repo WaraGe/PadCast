@@ -1,0 +1,39 @@
+# Build and verification
+
+Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0 on Linux. The build downloads ZXing Core 3.5.3 from Maven Central and checks its SHA-256. To work offline, set ZXING_JAR to the local jar.
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk
+bash build.sh
+# build/PadCast-unsigned.apk
+```
+
+Sign with your own keystore outside this repository. Do not commit signing credentials.
+
+```bash
+bt="$ANDROID_HOME/build-tools/35.0.0"
+"$bt/apksigner" sign --ks "$HOME/padcast.jks" --out build/PadCast.apk build/PadCast-unsigned.apk
+"$bt/apksigner" verify --verbose --print-certs build/PadCast.apk
+```
+
+## Local integration test
+
+Install FFmpeg with libx264 and ffprobe. Run from the repository root.
+
+```bash
+bash tests/test.sh
+```
+
+The test starts the Java RTMP receiver on loopback, checks rejection of an incorrect stream name, publishes landscape and portrait test patterns with AAC, then counts frames after converting AVC to Annex B. It also checks SPS cropping and invalid NAL lengths. These tests do not exercise Android MediaCodec or iOS.
+
+## Test with a tablet
+
+Start the receiver, then use the URL shown on your tablet in place of the example. The sample key is illustrative.
+
+```bash
+ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 \
+  -t 30 -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -g 30 \
+  -c:a aac -f flv rtmp://192.168.1.20:1935/live/12345678
+```
+
+Check motion, orientation, mute, reconnect and background shutdown. Repeat with 540x960. The displayed fps measures frames released to the display. This is a live, best-effort player without recording or a timed A/V sync buffer.

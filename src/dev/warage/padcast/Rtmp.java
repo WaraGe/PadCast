@@ -1,0 +1,289 @@
+package dev.warage.padcast;
+
+import java.io.*;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.*;
+
+/** One RTMP/AMF0 publishing session. No playback, forwarding or file output. */
+public final class Rtmp {
+  public interface Sink {
+    void published();
+
+    void packet(boolean video, byte[] data, long millis) throws IOException;
+  }
+
+  private static final int LIMIT = 4 * 1024 * 1024;
+
+  private static final class Chunk {
+    long clock, delta;
+    int type, size, pos;
+    boolean extended;
+    byte[] data;
+  }
+
+  private final Map<Integer, Chunk> streams = new HashMap<>();
+  private final DataInputStream in;
+  private final DataOutputStream out;
+  private final Socket socket;
+  private final Sink sink;
+  private final String key;
+  private boolean accepted, connected;
+  private int unit = 128, reserved;
+  private long received, acknowledged, window = 2500000;
+  private final long deadline = System.nanoTime() + 12000000000L;
+
+  public Rtmp(Socket s, String key, Sink sink) throws IOException {
+    this.socket = s;
+    this.key = key;
+    this.sink = sink;
+    in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
+    out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream()));
+  }
+
+  private int u8() throws IOException {
+    received++;
+    return in.readUnsignedByte();
+  }
+
+  private int u24() throws IOException {
+    return u8() << 16 | u8() << 8 | u8();
+  }
+
+  private long u32() throws IOException {
+    received += 4;
+    return in.readInt() & 0xffffffffL;
+  }
+
+  private void put24(int n) throws IOException {
+    out.writeByte(n >>> 16);
+    out.writeShort(n);
+  }
+
+  private void send(int type, int stream, byte[] body) throws IOException {
+    int cs = type < 8 ? 2 : 3;
+    out.writeByte(cs);
+    put24(0);
+    put24(body.length);
+    out.writeByte(type);
+    out.writeInt(Integer.reverseBytes(stream));
+    for (int i = 0; i < body.length; i += 128) {
+      if (i != 0) out.writeByte(192 | cs);
+      out.write(body, i, Math.min(128, body.length - i));
+    }
+    out.flush();
+  }
+
+  private void control(int type, long value, int extra) throws IOException {
+    ByteArrayOutputStream b = new ByteArrayOutputStream();
+    DataOutputStream d = new DataOutputStream(b);
+    if (type == 4) d.writeShort(extra);
+    d.writeInt((int) value);
+    if (type == 6) d.writeByte(extra);
+    send(type, 0, b.toByteArray());
+  }
+
+  private void amf(DataOutputStream d, Object v) throws IOException {
+    if (v == null) d.writeByte(5);
+    else if (v instanceof String) {
+      d.writeByte(2);
+      d.writeUTF((String) v);
+    } else if (v instanceof Number) {
+      d.writeByte(0);
+      d.writeDouble(((Number) v).doubleValue());
+    } else {
+      Object[] a = (Object[]) v;
+      d.writeByte(3);
+      for (int i = 0; i < a.length; i += 2) {
+        d.writeUTF((String) a[i]);
+        amf(d, a[i + 1]);
+      }
+      d.writeShort(0);
+      d.writeByte(9);
+    }
+  }
+
+  private void reply(int stream, Object... args) throws IOException {
+    ByteArrayOutputStream b = new ByteArrayOutputStream();
+    DataOutputStream d = new DataOutputStream(b);
+    for (Object arg : args) amf(d, arg);
+    send(20, stream, b.toByteArray());
+  }
+
+  private String string(DataInputStream d) throws IOException {
+    if (d.readUnsignedByte() != 2) throw new IOException("Expected AMF string");
+    int n = d.readUnsignedShort();
+    if (n > 2048) throw new IOException("Long command");
+    byte[] b = new byte[n];
+    d.readFully(b);
+    return new String(b, StandardCharsets.UTF_8);
+  }
+
+  private void command(DataInputStream d) throws IOException {
+    String name = string(d);
+    if (d.readUnsignedByte() != 0) throw new IOException("Missing transaction");
+    double id = d.readDouble();
+    switch (name) {
+      case "connect":
+        if (connected) throw new IOException("Duplicate connect");
+        connected = true;
+        control(5, 2500000, 0);
+        control(6, 2500000, 2);
+        reply(
+            0,
+            "_result",
+            id,
+            new Object[] {"fmsVer", "FMS/3,5,7,7009", "capabilities", 31},
+            new Object[] {
+              "level",
+              "status",
+              "code",
+              "NetConnection.Connect.Success",
+              "description",
+              "Connected",
+              "objectEncoding",
+              0
+            });
+        break;
+      case "releaseStream":
+      case "FCPublish":
+        reply(0, "_result", id, null, null);
+        break;
+      case "createStream":
+        reply(0, "_result", id, null, 1);
+        break;
+      case "publish":
+        if (!connected || accepted || d.readUnsignedByte() != 5 || !key.equals(string(d))) {
+          reply(
+              1,
+              "onStatus",
+              0,
+              null,
+              new Object[] {
+                "level",
+                "error",
+                "code",
+                "NetStream.Publish.BadName",
+                "description",
+                "Check stream key"
+              });
+          throw new IOException("KEY");
+        }
+        accepted = true;
+        socket.setSoTimeout(15000);
+        control(4, 1, 0);
+        reply(
+            1,
+            "onStatus",
+            0,
+            null,
+            new Object[] {
+              "level", "status", "code", "NetStream.Publish.Start", "description", "Publishing"
+            });
+        sink.published();
+        break;
+      case "FCUnpublish":
+      case "deleteStream":
+      case "closeStream":
+        throw new EOFException();
+    }
+  }
+
+  private void dispatch(Chunk c) throws IOException {
+    DataInputStream d = new DataInputStream(new ByteArrayInputStream(c.data));
+    switch (c.type) {
+      case 1:
+        unit = d.readInt();
+        if (unit < 1 || unit > 1048576) throw new IOException("Chunk size");
+        break;
+      case 2:
+        Chunk other = streams.get(d.readInt());
+        if (other != null && other.data != null) {
+          reserved -= other.size;
+          other.data = null;
+        }
+        break;
+      case 4:
+        if (d.readUnsignedShort() == 6) control(4, d.readInt(), 7);
+        break;
+      case 5:
+        window = Math.max(32768, d.readInt() & 0xffffffffL);
+        break;
+      case 17:
+        if (d.readUnsignedByte() == 0) command(d);
+        break;
+      case 20:
+        command(d);
+        break;
+      case 8:
+      case 9:
+        if (accepted) sink.packet(c.type == 9, c.data, c.clock);
+        break;
+    }
+  }
+
+  public void run() throws IOException {
+    socket.setSoTimeout(6500);
+    socket.setTcpNoDelay(true);
+    if (in.readUnsignedByte() != 3) throw new IOException("RTMP version");
+    byte[] c1 = new byte[1536], s1 = new byte[1536];
+    in.readFully(c1);
+    new SecureRandom().nextBytes(s1);
+    Arrays.fill(s1, 0, 8, (byte) 0);
+    out.writeByte(3);
+    out.write(s1);
+    out.write(c1);
+    out.flush();
+    in.readFully(c1);
+    received = 3073;
+    while (!socket.isClosed()) {
+      if (!accepted && System.nanoTime() > deadline) throw new IOException("Timeout");
+      int b = u8(), fmt = b >>> 6, cs = b & 63;
+      if (cs == 0) cs = 64 + u8();
+      else if (cs == 1) cs = 64 + u8() + (u8() << 8);
+      Chunk c = streams.get(cs);
+      if (c == null) {
+        if (fmt != 0 || streams.size() >= 32) throw new IOException("Chunk header");
+        c = new Chunk();
+        streams.put(cs, c);
+      }
+      if (fmt != 3 && c.data != null) throw new IOException("Incomplete chunk");
+      long ts = 0;
+      if (fmt < 3) {
+        ts = u24();
+        c.extended = ts == 0xffffff;
+        if (fmt <= 1) {
+          c.size = u24();
+          c.type = u8();
+        }
+        if (fmt == 0) u32();
+      }
+      if (c.extended) ts = u32();
+      if (c.data == null) {
+        if (fmt != 3) c.delta = ts;
+        c.clock = (fmt == 0 ? ts : c.clock + c.delta) & 0xffffffffL;
+        if (c.size > LIMIT || reserved + c.size > LIMIT * 2 || (!accepted && c.size > 65536))
+          throw new IOException("Message size");
+        reserved += c.size;
+        c.data = new byte[c.size];
+        c.pos = 0;
+      }
+      int n = Math.min(unit, c.size - c.pos);
+      in.readFully(c.data, c.pos, n);
+      c.pos += n;
+      received += n;
+      if (c.pos == c.size) {
+        dispatch(c);
+        if (c.data != null) {
+          reserved -= c.size;
+          c.data = null;
+        }
+      }
+      if (received - acknowledged >= window / 2) {
+        control(3, received, 0);
+        acknowledged = received;
+      }
+    }
+  }
+}

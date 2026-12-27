@@ -1,0 +1,178 @@
+package dev.warage.padcast;
+
+import android.media.*;
+import android.view.Surface;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+
+/** Decoders and their buffers belong to the socket worker. */
+final class Player implements Rtmp.Sink, AutoCloseable {
+  interface Events {
+    void status(String state);
+
+    void size(int w, int h);
+
+    void stats(int fps, long kbps);
+  }
+
+  private final Surface display;
+  private final Events events;
+  private MediaCodec video, audio;
+  private AudioTrack sound;
+  private Avc avc;
+  private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+  private boolean started, waitKey = true;
+  volatile boolean muted;
+  private long last = System.nanoTime(), bytes;
+  private int frames;
+
+  Player(Surface surface, Events listener, boolean mute) {
+    display = surface;
+    events = listener;
+    muted = mute;
+  }
+
+  public void published() {
+    events.status("connected");
+  }
+
+  private static void release(MediaCodec codec) {
+    if (codec != null)
+      try {
+        codec.release();
+      } catch (RuntimeException ignored) {
+      }
+  }
+
+  private void stopSound() {
+    release(audio);
+    audio = null;
+    if (sound != null) {
+      sound.release();
+      sound = null;
+    }
+  }
+
+  public void close() {
+    release(video);
+    video = null;
+    stopSound();
+  }
+
+  public void packet(boolean picture, byte[] b, long ms) throws IOException {
+    bytes += b.length;
+    if (picture) {
+      if (b.length < 5 || (b[0] & 15) != 7 || (b[0] & 128) != 0) throw new IOException("AVC");
+      if (b[1] == 0) {
+        Avc next = new Avc(b);
+        if (avc != null && Arrays.equals(avc.sps, next.sps) && Arrays.equals(avc.pps, next.pps))
+          return;
+        avc = next;
+        release(video);
+        video = null;
+        waitKey = true;
+        MediaFormat f = MediaFormat.createVideoFormat("video/avc", avc.width, avc.height);
+        f.setByteBuffer("csd-0", ByteBuffer.wrap(avc.sps));
+        f.setByteBuffer("csd-1", ByteBuffer.wrap(avc.pps));
+        f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2097152);
+        video = MediaCodec.createDecoderByType("video/avc");
+        video.configure(f, display, null, 0);
+        video.start();
+        events.size(avc.width, avc.height);
+      } else if (b[1] == 1 && video != null) {
+        if (waitKey && ((b[0] & 255) >> 4) != 1) return;
+        int offset = (b[2] << 16) | ((b[3] & 255) << 8) | (b[4] & 255);
+        waitKey = !feed(video, avc.frame(b), 0, (ms + offset) * 1000, true);
+      }
+    } else if (b.length >= 4 && ((b[0] & 255) >> 4) == 10) {
+      try {
+        if (b[1] == 0) {
+          stopSound();
+          int rate = (b[2] & 7) * 2 + ((b[3] & 128) >> 7), channels = (b[3] & 120) >> 3;
+          int[] hz = {
+            96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350
+          };
+          if (rate >= hz.length || channels < 1 || channels > 2 || b.length > 128) return;
+          MediaFormat f = MediaFormat.createAudioFormat("audio/mp4a-latm", hz[rate], channels);
+          f.setByteBuffer("csd-0", ByteBuffer.wrap(Arrays.copyOfRange(b, 2, b.length)));
+          audio = MediaCodec.createDecoderByType("audio/mp4a-latm");
+          audio.configure(f, null, null, 0);
+          audio.start();
+        } else if (audio != null && b[1] == 1) feed(audio, b, 2, ms * 1000, false);
+      } catch (IOException | RuntimeException e) {
+        stopSound();
+      }
+    }
+    long now = System.nanoTime(), duration = now - last;
+    if (started && duration >= 1000000000L) {
+      events.stats((int) (frames * 1000000000L / duration), bytes * 8000000L / duration);
+      bytes = 0;
+      frames = 0;
+      last = now;
+    }
+  }
+
+  private boolean feed(MediaCodec codec, byte[] data, int skip, long pts, boolean picture)
+      throws IOException {
+    drain(codec, picture);
+    int slot = codec.dequeueInputBuffer(18000);
+    if (slot < 0) return false;
+    ByteBuffer dst = codec.getInputBuffer(slot);
+    if (dst == null || dst.capacity() < data.length - skip) throw new IOException("Frame size");
+    dst.clear();
+    dst.put(data, skip, data.length - skip);
+    codec.queueInputBuffer(slot, 0, data.length - skip, pts, 0);
+    drain(codec, picture);
+    return true;
+  }
+
+  private void drain(MediaCodec codec, boolean picture) {
+    while (true) {
+      int slot = codec.dequeueOutputBuffer(info, 0);
+      if (slot == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+        if (!picture) {
+          MediaFormat f = codec.getOutputFormat();
+          int hz = f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+          int mask =
+              f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) == 1
+                  ? AudioFormat.CHANNEL_OUT_MONO
+                  : AudioFormat.CHANNEL_OUT_STEREO;
+          if (sound != null) sound.release();
+          sound =
+              new AudioTrack.Builder()
+                  .setAudioAttributes(
+                      new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+                  .setAudioFormat(
+                      new AudioFormat.Builder()
+                          .setSampleRate(hz)
+                          .setChannelMask(mask)
+                          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                          .build())
+                  .setBufferSizeInBytes(
+                      Math.max(
+                          16384,
+                          AudioTrack.getMinBufferSize(hz, mask, AudioFormat.ENCODING_PCM_16BIT)
+                              * 2))
+                  .build();
+          sound.play();
+        }
+        continue;
+      }
+      if (slot < 0) return;
+      if (picture) {
+        codec.releaseOutputBuffer(slot, true);
+        frames++;
+        if (!started) {
+          started = true;
+          events.status("playing");
+        }
+      } else {
+        ByteBuffer pcm = codec.getOutputBuffer(slot);
+        if (sound != null && pcm != null && !muted)
+          sound.write(pcm, info.size, AudioTrack.WRITE_NON_BLOCKING);
+        codec.releaseOutputBuffer(slot, false);
+      }
+    }
+  }
+}

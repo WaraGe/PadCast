@@ -1,0 +1,79 @@
+package dev.warage.padcast;
+
+import android.view.Surface;
+import java.io.*;
+import java.net.*;
+
+final class Receiver extends Thread {
+  private final InetAddress address;
+  private final String key;
+  private final Surface surface;
+  private final Player.Events events;
+  private volatile boolean stopped, muted;
+  private volatile ServerSocket server;
+  private volatile Socket peer;
+  private volatile Player player;
+
+  Receiver(
+      InetAddress address, String key, Surface surface, boolean muted, Player.Events listener) {
+    super("PadCast LAN");
+    this.address = address;
+    this.key = key;
+    this.surface = surface;
+    this.muted = muted;
+    events = listener;
+  }
+
+  void mute(boolean value) {
+    muted = value;
+    Player p = player;
+    if (p != null) p.muted = value;
+  }
+
+  void shutdown() {
+    stopped = true;
+    close(server);
+    close(peer);
+  }
+
+  private static void close(Closeable s) {
+    if (s != null)
+      try {
+        s.close();
+      } catch (IOException ignored) {
+      }
+  }
+
+  public void run() {
+    try (ServerSocket s = new ServerSocket()) {
+      server = s;
+      if (stopped) return;
+      s.setReuseAddress(true);
+      s.bind(new InetSocketAddress(address, 1935), 1);
+      events.status("ready");
+      while (!stopped) {
+        try (Socket socket = s.accept()) {
+          peer = socket;
+          if (stopped) return;
+          if (!socket.getInetAddress().isSiteLocalAddress()) continue;
+          try (Player decoder = new Player(surface, events, muted)) {
+            player = decoder;
+            new Rtmp(socket, key, decoder).run();
+          } catch (IOException | RuntimeException e) {
+            if (!stopped)
+              events.status(
+                  "KEY".equals(e.getMessage())
+                      ? "key"
+                      : "AVC".equals(e.getMessage())
+                          ? "format"
+                          : e instanceof EOFException ? "ended" : "retry");
+          } finally {
+            player = null;
+          }
+        }
+      }
+    } catch (IOException | RuntimeException e) {
+      if (!stopped) events.status("bind");
+    }
+  }
+}

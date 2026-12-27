@@ -1,0 +1,135 @@
+package dev.warage.padcast;
+
+import java.io.*;
+import java.nio.ByteBuffer;
+
+/** Convert AVCDecoderConfigurationRecord + length-prefixed NALs to Annex B. */
+public final class Avc {
+  public int width, height;
+  public byte[] sps, pps;
+  private int length;
+
+  private static IOException invalid() {
+    return new IOException("AVC");
+  }
+
+  private static byte[] nal(ByteBuffer b) throws IOException {
+    int n = b.getShort() & 65535;
+    if (n < 1 || n > b.remaining()) throw invalid();
+    byte[] data = new byte[n + 4];
+    data[3] = 1;
+    b.get(data, 4, n);
+    return data;
+  }
+
+  public Avc(byte[] data) throws IOException {
+    try {
+      ByteBuffer b = ByteBuffer.wrap(data);
+      b.position(9);
+      length = (b.get() & 3) + 1;
+      int count = b.get() & 31;
+      for (int i = 0; i < count; i++) {
+        byte[] n = nal(b);
+        if (i == 0) sps = n;
+      }
+      count = b.get() & 255;
+      for (int i = 0; i < count; i++) {
+        byte[] n = nal(b);
+        if (i == 0) pps = n;
+      }
+      if (sps == null || pps == null || (sps[4] & 31) != 7 || (pps[4] & 31) != 8) throw invalid();
+      dimensions();
+    } catch (RuntimeException e) {
+      throw invalid();
+    }
+  }
+
+  public byte[] frame(byte[] data) throws IOException {
+    int p = 5;
+    ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
+    while (p < data.length) {
+      if (p + length > data.length) throw invalid();
+      int n = 0;
+      for (int i = 0; i < length; i++) n = (n << 8) | (data[p++] & 255);
+      if (n <= 0 || n > data.length - p || out.size() + 4 + n > 4194304) throw invalid();
+      out.write(0);
+      out.write(0);
+      out.write(0);
+      out.write(1);
+      out.write(data, p, n);
+      p += n;
+    }
+    return out.toByteArray();
+  }
+
+  private byte[] rbsp;
+  private int pos;
+
+  private int read(int n) throws IOException {
+    if (pos + n > rbsp.length * 8) throw invalid();
+    int v = 0;
+    while (n-- > 0) {
+      v = (v << 1) | ((rbsp[pos / 8] >> (7 - pos % 8)) & 1);
+      pos++;
+    }
+    return v;
+  }
+
+  private int ue() throws IOException {
+    int zeros = 0;
+    while (read(1) == 0) if (++zeros > 20) throw invalid();
+    return (1 << zeros) - 1 + read(zeros);
+  }
+
+  private void dimensions() throws IOException {
+    ByteArrayOutputStream raw = new ByteArrayOutputStream();
+    for (int i = 5; i < sps.length; i++) {
+      if (i >= 7 && sps[i] == 3 && sps[i - 1] == 0 && sps[i - 2] == 0) continue;
+      raw.write(sps[i]);
+    }
+    rbsp = raw.toByteArray();
+    int profile = read(8);
+    read(16);
+    ue();
+    if (profile != 66 && profile != 77 && profile != 88) {
+      if (ue() != 1 || ue() != 0 || ue() != 0) throw invalid();
+      read(1);
+      if (read(1) != 0)
+        for (int j = 0; j < 8; j++)
+          if (read(1) != 0) {
+            int last = 8, next = 8;
+            for (int k = 0; k < (j < 6 ? 16 : 64); k++) {
+              if (next != 0) {
+                int x = ue();
+                next = (last + ((x & 1) == 0 ? -x / 2 : (x + 1) / 2)) & 255;
+              }
+              if (next != 0) last = next;
+            }
+          }
+    }
+    ue();
+    int order = ue();
+    if (order == 0) ue();
+    else if (order == 1) {
+      read(1);
+      ue();
+      ue();
+      int m = ue();
+      if (m > 255) throw invalid();
+      while (m-- > 0) ue();
+    }
+    ue();
+    read(1);
+    int w = ue() + 1, h = ue() + 1, field = 1 - read(1);
+    if (field == 1) read(1);
+    read(1);
+    width = w * 16;
+    height = h * 16 * (1 + field);
+    if (read(1) != 0) {
+      width -= 2 * (ue() + ue());
+      height -= 2 * (1 + field) * (ue() + ue());
+    }
+    if (width < 16 || height < 16 || width > 4096 || height > 4096 || width * height > 9437184)
+      throw invalid();
+  }
+}
