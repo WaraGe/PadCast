@@ -31,7 +31,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private Receiver receiver;
   private InetAddress address;
   private ConnectivityManager.NetworkCallback networkWatcher;
-  private java.util.List<InetAddress> displayedAddresses = Collections.emptyList();
+  private final LanSelection lan = new LanSelection();
+  private final Map<String, Boolean> guideExpanded = new HashMap<>();
   private final Runnable checkNetwork = this::refreshNetwork;
 
   private void refreshNetwork() {
@@ -39,9 +40,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     java.util.List<InetAddress> current = addresses();
     if (receiver != null) {
       if (!current.contains(address)) stop("networkChanged");
-    } else if (tab == 0 && !displayedAddresses.equals(current)) {
-      if (!current.isEmpty() && state.equals("wifi")) state = "idle";
-      selected = 0;
+    } else if (tab == 0 && lan.changed(current)) {
       home();
     }
   }
@@ -96,7 +95,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private String key, state = "idle", detail = "";
-  private int tab, seq, vw = 16, vh = 9, selected;
+  private int tab, seq, vw = 16, vh = 9;
   private int pipAspect;
   private boolean playing, muted, ko, ready, air, crop, installed;
   private static final String AIR_PACKAGE = "io.github.jqssun.airplay";
@@ -191,7 +190,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     TextView title = text(label, 16, INK, true);
     v.addView(title);
     if (tab == 1) {
-      boolean initial = v.getChildCount() == 1;
+      boolean initial = guideExpanded.getOrDefault(label, v.getChildCount() == 1);
       description.setVisibility(initial ? View.VISIBLE : View.GONE);
       title.setGravity(Gravity.CENTER_VERTICAL);
       title.setMinHeight(dp(48));
@@ -204,6 +203,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       title.setOnClickListener(
           view -> {
             boolean show = description.getVisibility() != View.VISIBLE;
+            guideExpanded.put(label, show);
             description.setVisibility(show ? View.VISIBLE : View.GONE);
             title.setCompoundDrawablesWithIntrinsicBounds(
                 0, 0, show ? R.drawable.collapse : R.drawable.expand, 0);
@@ -362,12 +362,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       return;
     }
     java.util.List<InetAddress> ips = addresses();
-    if (ips.isEmpty()) {
-      state = "wifi";
+    address = lan.forStart(ips);
+    if (address == null) {
+      state = ips.isEmpty() ? "wifi" : "networkChanged";
       home();
       return;
     }
-    address = ips.get(selected % ips.size());
     key = String.format(Locale.US, "%08d", random.nextInt(100000000));
     int id = ++seq;
     state = "starting";
@@ -408,7 +408,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         tab = 0;
                         detail = "";
                       }
-                      home();
+                      // A sender retry only changes the receiver card. Keep guide and settings focus.
+                      if (tab == 0) home();
                     });
               }
 
@@ -587,17 +588,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   private void rtmpCards(LinearLayout left, LinearLayout right) {
     if (receiver == null) {
+      java.util.List<InetAddress> ips = addresses();
+      InetAddress selected = lan.display(ips);
+      if (selected != null && state.equals("wifi")) state = "idle";
       feature(
           left,
           state.equals("idle") ? t("RTMP 화면 수신", "Receive an RTMP stream") : status(),
           t(
               "아이폰과 태블릿을 같은 Wi-Fi에 연결하세요.",
               "Connect both devices to the same Wi-Fi. Use a screen sender on your iPhone."));
-      java.util.List<InetAddress> ips = addresses();
-      displayedAddresses = ips;
-      if (!ips.isEmpty()) {
-        TextView ip =
-            text("LAN    " + ips.get(selected % ips.size()).getHostAddress(), 14, LIGHT, true);
+      if (selected != null) {
+        TextView ip = text("LAN    " + selected.getHostAddress(), 14, LIGHT, true);
         if (ips.size() > 1) {
           ip.setText(ip.getText() + t("   ·   주소 변경", "   ·   Change address"));
           ip.setGravity(Gravity.CENTER_VERTICAL);
@@ -605,7 +606,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
           ip.setFocusable(true);
           ip.setOnClickListener(
               v -> {
-                selected++;
+                lan.next();
                 home();
               });
         }
