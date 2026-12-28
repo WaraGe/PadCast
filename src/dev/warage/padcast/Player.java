@@ -20,6 +20,9 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   private final Events events;
   private MediaCodec video, audio;
   private AudioTrack sound;
+  private byte[] audioConfig;
+  private final PcmQueue samples = new PcmQueue(this::writeSound);
+  private long retrySoundAt;
   private Avc avc;
   private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
   private boolean started, waitKey = true;
@@ -52,6 +55,13 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   private void stopSound() {
     release(audio);
     audio = null;
+    audioConfig = null;
+    samples.clear();
+    retrySoundAt = 0;
+    releaseTrack();
+  }
+
+  private void releaseTrack() {
     if (sound != null) {
       sound.release();
       sound = null;
@@ -105,17 +115,24 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     } else if (b.length >= 4 && ((b[0] & 255) >> 4) == 10) {
       try {
         if (b[1] == 0) {
+          if (b.length > 128) {
+            stopSound();
+            return;
+          }
+          byte[] config = Arrays.copyOfRange(b, 2, b.length);
+          if (audio != null && Arrays.equals(config, audioConfig)) return;
           stopSound();
           int rate = (b[2] & 7) * 2 + ((b[3] & 128) >> 7), channels = (b[3] & 120) >> 3;
           int[] hz = {
             96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350
           };
-          if (rate >= hz.length || channels < 1 || channels > 2 || b.length > 128) return;
+          if (rate >= hz.length || channels < 1 || channels > 2) return;
           MediaFormat f = MediaFormat.createAudioFormat("audio/mp4a-latm", hz[rate], channels);
-          f.setByteBuffer("csd-0", ByteBuffer.wrap(Arrays.copyOfRange(b, 2, b.length)));
+          f.setByteBuffer("csd-0", ByteBuffer.wrap(config));
           audio = MediaCodec.createDecoderByType("audio/mp4a-latm");
           audio.configure(f, null, null, 0);
           audio.start();
+          audioConfig = config;
         } else if (audio != null && b[1] == 1) feed(audio, b, 2, ms * 1000, false);
       } catch (IOException | RuntimeException e) {
         stopSound();
@@ -144,35 +161,62 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     return true;
   }
 
+  private void openSound(MediaFormat f) {
+    int hz = f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+    int mask =
+        f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) == 1
+            ? AudioFormat.CHANNEL_OUT_MONO
+            : AudioFormat.CHANNEL_OUT_STEREO;
+    sound =
+        new AudioTrack.Builder()
+            .setAudioAttributes(
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+            .setAudioFormat(
+                new AudioFormat.Builder()
+                    .setSampleRate(hz)
+                    .setChannelMask(mask)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .build())
+            .setBufferSizeInBytes(
+                Math.max(
+                    16384,
+                    AudioTrack.getMinBufferSize(hz, mask, AudioFormat.ENCODING_PCM_16BIT)
+                        * 2))
+            .build();
+    sound.play();
+  }
+
+  private void writeSound(ByteBuffer data) {
+    // Retry a lost route once without restarting AAC or blocking the video thread.
+    for (int attempt = 0; attempt < 2; attempt++) {
+      if (sound == null) {
+        if (retrySoundAt != 0 && System.nanoTime() - retrySoundAt < 0) return;
+        try {
+          openSound(audio.getOutputFormat());
+        } catch (IllegalStateException | UnsupportedOperationException unavailable) {
+          releaseTrack();
+          retrySoundAt = System.nanoTime() + 1_000_000_000L;
+          return;
+        }
+      }
+      int written = sound.write(data, data.remaining(), AudioTrack.WRITE_NON_BLOCKING);
+      if (written >= 0) return;
+      releaseTrack();
+      if (written != AudioTrack.ERROR_DEAD_OBJECT || attempt == 1) {
+        retrySoundAt = System.nanoTime() + 1_000_000_000L;
+        return;
+      }
+    }
+  }
+
   private void drain(MediaCodec codec, boolean picture) {
     while (true) {
       int slot = codec.dequeueOutputBuffer(info, 0);
       if (slot == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
         if (!picture) {
-          MediaFormat f = codec.getOutputFormat();
-          int hz = f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
-          int mask =
-              f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) == 1
-                  ? AudioFormat.CHANNEL_OUT_MONO
-                  : AudioFormat.CHANNEL_OUT_STEREO;
-          if (sound != null) sound.release();
-          sound =
-              new AudioTrack.Builder()
-                  .setAudioAttributes(
-                      new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
-                  .setAudioFormat(
-                      new AudioFormat.Builder()
-                          .setSampleRate(hz)
-                          .setChannelMask(mask)
-                          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                          .build())
-                  .setBufferSizeInBytes(
-                      Math.max(
-                          16384,
-                          AudioTrack.getMinBufferSize(hz, mask, AudioFormat.ENCODING_PCM_16BIT)
-                              * 2))
-                  .build();
-          sound.play();
+          releaseTrack();
+          samples.clear();
+          retrySoundAt = 0;
         }
         continue;
       }
@@ -189,8 +233,8 @@ final class Player implements Rtmp.Sink, AutoCloseable {
         }
       } else {
         ByteBuffer pcm = codec.getOutputBuffer(slot);
-        if (sound != null && pcm != null && !muted)
-          sound.write(pcm, info.size, AudioTrack.WRITE_NON_BLOCKING);
+        if (muted) samples.clear();
+        else if (pcm != null && info.size > 0) samples.offer(pcm);
         codec.releaseOutputBuffer(slot, false);
       }
     }
