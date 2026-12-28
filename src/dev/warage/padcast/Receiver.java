@@ -45,11 +45,13 @@ final class Receiver extends Thread {
   }
 
   public void run() {
+    boolean listening = false;
     try (ServerSocket s = new ServerSocket()) {
       server = s;
       if (stopped) return;
       s.setReuseAddress(true);
       s.bind(new InetSocketAddress(address, 1935), 1);
+      listening = true;
       events.status("ready");
       while (!stopped) {
         try (Socket socket = s.accept()) {
@@ -76,7 +78,7 @@ final class Receiver extends Thread {
         }
       }
     } catch (IOException | RuntimeException e) {
-      if (!stopped) events.status("bind");
+      if (!stopped) events.status(listening ? "listenerLost" : "bind");
     }
   }
 }

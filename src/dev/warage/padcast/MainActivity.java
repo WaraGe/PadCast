@@ -305,6 +305,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         playerScreen();
                         return;
                       }
+                      if (s.equals("listenerLost")) {
+                        stop("networkChanged");
+                        return;
+                      }
                       if (s.equals("bind")) {
                         stop(addresses().contains(address) ? "bind" : "networkChanged");
                         return;
