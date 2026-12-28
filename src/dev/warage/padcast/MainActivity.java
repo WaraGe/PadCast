@@ -97,6 +97,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   private String key, state = "idle", detail = "";
   private int tab, seq, vw = 16, vh = 9, selected;
+  private int pipAspect;
   private boolean playing, muted, ko, ready, air, crop, installed;
   private static final String AIR_PACKAGE = "io.github.jqssun.airplay";
   private static final String AIR_RELEASES =
@@ -417,6 +418,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                       if (id == seq) {
                         vw = w;
                         vh = h;
+                        if (playing && isInPictureInPictureMode()) updateMiniPlayer();
                         fit();
                       }
                     });
@@ -949,14 +951,30 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     fit();
   }
 
-  private void miniPlayer() {
+  private PictureInPictureParams miniParams(int aspect) {
+    return new PictureInPictureParams.Builder()
+        .setAspectRatio(new android.util.Rational(aspect, 1000))
+        .build();
+  }
+
+  private void updateMiniPlayer() {
+    int aspect = VideoLayout.pipAspect(vw, vh);
+    if (aspect == pipAspect) return;
     try {
-      double ratio = Math.max(0.42, Math.min(2.38, (double) vw / vh));
-      PictureInPictureParams params =
-          new PictureInPictureParams.Builder()
-              .setAspectRatio(new android.util.Rational((int) Math.round(ratio * 1000), 1000))
-              .build();
-      if (enterPictureInPictureMode(params)) return;
+      setPictureInPictureParams(miniParams(aspect));
+      pipAspect = aspect;
+    } catch (IllegalStateException | IllegalArgumentException | SecurityException ignored) {
+      // The system may reject a resize during a transition. Still fit the video in the current window.
+    }
+  }
+
+  private void miniPlayer() {
+    int aspect = VideoLayout.pipAspect(vw, vh);
+    try {
+      if (enterPictureInPictureMode(miniParams(aspect))) {
+        pipAspect = aspect;
+        return;
+      }
     } catch (IllegalStateException | IllegalArgumentException | SecurityException ignored) {
     }
     toast(t("작은 창을 사용할 수 없습니다.", "Picture-in-picture unavailable."));
@@ -969,6 +987,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     if (mini) {
       handler.removeCallbacks(hide);
       controls.setVisibility(View.GONE);
+      updateMiniPlayer();
       fit();
     } else playerScreen();
   }
