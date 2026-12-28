@@ -44,7 +44,7 @@ public class Receive implements Rtmp.Sink {
           if (i != 0 || !"KEY".equals(e.getMessage())) throw e;
           System.out.println("REJECT");
         }
-      if (r.frames != 30 || r.audio < 30) throw new AssertionError(r.frames + " / " + r.audio);
+      if (r.frames != Integer.parseInt(args[1]) || r.audio < 30) throw new AssertionError(r.frames + " / " + r.audio);
       System.out.println("PASS " + r.frames + " frames, " + r.audio + " AAC packets");
     }
   }

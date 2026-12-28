@@ -25,6 +25,21 @@ public final class AvcTest {
       } catch (IOException expected) {
       }
     }
+    for (int prefix : new int[] {1, 2, 4}) {
+      byte[] next = header.clone();
+      next[9] = (byte) (0xfc | (prefix - 1));
+      Avc changed = new Avc(next);
+      if (!Arrays.equals(a.sps, changed.sps) || !Arrays.equals(a.pps, changed.pps))
+        throw new AssertionError();
+      byte[] frame = new byte[5 + prefix + 2];
+      frame[0] = 39;
+      frame[1] = 1;
+      frame[4 + prefix] = 2;
+      frame[5 + prefix] = 65;
+      frame[6 + prefix] = 10;
+      if (!Arrays.equals(changed.frame(frame), new byte[] {0, 0, 0, 1, 65, 10}))
+        throw new AssertionError("prefix " + prefix);
+    }
     System.out.println("PASS SPS cropping, truncation and NAL lengths");
   }
 }

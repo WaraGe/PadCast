@@ -69,8 +69,11 @@ final class Player implements Rtmp.Sink, AutoCloseable {
       if (b.length < 5 || (b[0] & 15) != 7 || (b[0] & 128) != 0) throw new IOException("AVC");
       if (b[1] == 0) {
         Avc next = new Avc(b);
-        if (avc != null && Arrays.equals(avc.sps, next.sps) && Arrays.equals(avc.pps, next.pps))
+        if (avc != null && Arrays.equals(avc.sps, next.sps) && Arrays.equals(avc.pps, next.pps)) {
+          // A sender can switch NAL length prefixes without changing the decoder configuration.
+          avc = next;
           return;
+        }
         avc = next;
         release(video);
         video = null;

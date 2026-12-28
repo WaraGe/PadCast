@@ -46,3 +46,5 @@ Run `bash tests/soak.sh 125` for a short check or `bash tests/soak.sh 10800` for
 - Add the tile in Quick Settings. Check cold launch and reopening an active stream.
 - Select RTMP. Check Fit, Fill, mute, rotation and PiP where supported. Close PiP and check that reception stops.
 - Change Wi-Fi addresses during a session. Verify the stale URL disappears and restarting produces a fresh key. Send only audio for 15 seconds and verify the receiver becomes available again.
+
+To reproduce one numbered combination, run `bash tests/matrix.sh 1`. Cases 1–576 vary 12 landscape and portrait dimensions, four frame rates (15, 24, 30 and 60), mono/stereo, 44.1/48 kHz and three x264 profile settings. Cases 577–1152 repeat with a 15-frame maximum keyframe interval, and 1153–1728 with 120. Each invocation validates a wrong key, a valid connection, dimensions, frame count and AAC packet presence. This is a protocol test on the host, not a device performance benchmark.

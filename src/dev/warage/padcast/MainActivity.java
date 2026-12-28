@@ -32,10 +32,26 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private Receiver receiver;
   private InetAddress address;
   private ConnectivityManager.NetworkCallback networkWatcher;
-  private final Runnable checkNetwork =
-      () -> {
-        if (receiver != null && !addresses().contains(address)) stop("networkChanged");
-      };
+  private java.util.List<InetAddress> displayedAddresses = Collections.emptyList();
+  private final Runnable checkNetwork = this::refreshNetwork;
+
+  private void refreshNetwork() {
+    if (networkWatcher == null || isFinishing() || air) return;
+    java.util.List<InetAddress> current = addresses();
+    if (receiver != null) {
+      if (!current.contains(address)) stop("networkChanged");
+    } else if (tab == 0 && !displayedAddresses.equals(current)) {
+      if (!current.isEmpty() && state.equals("wifi")) state = "idle";
+      selected = 0;
+      home();
+    }
+  }
+
+  @Override
+  protected void onStart() {
+    super.onStart();
+    watchNetwork();
+  }
 
   private void watchNetwork() {
     ConnectivityManager cm = getSystemService(ConnectivityManager.class);
@@ -47,6 +63,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     networkWatcher =
         new ConnectivityManager.NetworkCallback() {
           private void changed() {
+            if (this != networkWatcher) return;
             handler.removeCallbacks(checkNetwork);
             handler.postDelayed(checkNetwork, 800);
           }
@@ -289,7 +306,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         return;
                       }
                       if (s.equals("bind")) {
-                        stop("bind");
+                        stop(addresses().contains(address) ? "bind" : "networkChanged");
                         return;
                       }
                       if (playing) {
@@ -329,7 +346,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
               }
             });
     receiver.start();
-    watchNetwork();
+    handler.postDelayed(checkNetwork, 800);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     home();
   }
@@ -337,7 +354,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private void stop(String reason) {
     if (qrDialog != null) qrDialog.dismiss();
     seq++;
-    unwatchNetwork();
     if (isInPictureInPictureMode() && !isFinishing()) finish();
     if (receiver != null) receiver.shutdown();
     receiver = null;
@@ -555,6 +571,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                   false));
           gap(left, 20);
           java.util.List<InetAddress> ips = addresses();
+          displayedAddresses = ips;
           if (!ips.isEmpty()) {
             TextView ip =
                 text(
@@ -949,6 +966,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   @Override
   protected void onStop() {
+    unwatchNetwork();
     if (qrDialog != null) qrDialog.dismiss();
     if (receiver != null) stop("idle");
     super.onStop();
