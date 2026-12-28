@@ -37,3 +37,12 @@ ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency
 ```
 
 Check motion, orientation, mute, reconnect and background shutdown. Repeat with 540x960. The displayed fps measures frames released to the display. This is a live, best-effort player without recording or a timed A/V sync buffer.
+
+## Reconnection soak and Android checks
+
+Run `bash tests/soak.sh 125` for a short check or `bash tests/soak.sh 10800` for three hours. This uses a loopback listener, a 48 MiB Java heap and real-time FFmpeg publishers alternating 640×360 and 360×640 every minute. It checks parsed AVC dimensions and packet counts, not display rendering or audio quality.
+
+- With the companion absent, check the release link. After installing it, return to PadCast and verify that the button opens the receiver. Check discovery, playback and disconnect on an iPhone on the same LAN.
+- Add the tile in Quick Settings. Check cold launch and reopening an active stream.
+- Select RTMP. Check Fit, Fill, mute, rotation and PiP where supported. Close PiP and check that reception stops.
+- Change Wi-Fi addresses during a session. Verify the stale URL disappears and restarting produces a fresh key. Send only audio for 15 seconds and verify the receiver becomes available again.

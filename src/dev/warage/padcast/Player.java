@@ -24,7 +24,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
   private boolean started, waitKey = true;
   volatile boolean muted;
-  private long last = System.nanoTime(), bytes;
+  private long last, bytes;
   private int frames;
 
   Player(Surface surface, Events listener, boolean mute) {
@@ -34,6 +34,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   }
 
   public void published() {
+    last = System.nanoTime();
     events.status("connected");
   }
 
@@ -61,7 +62,9 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   }
 
   public void packet(boolean picture, byte[] b, long ms) throws IOException {
+    if (!started && System.nanoTime() - last >= 15000000000L) throw new IOException("NO_VIDEO");
     bytes += b.length;
+    if (!picture && video != null) drain(video, true);
     if (picture) {
       if (b.length < 5 || (b[0] & 15) != 7 || (b[0] & 128) != 0) throw new IOException("AVC");
       if (b[1] == 0) {
@@ -165,6 +168,9 @@ final class Player implements Rtmp.Sink, AutoCloseable {
         frames++;
         if (!started) {
           started = true;
+          last = System.nanoTime();
+          bytes = 0;
+          frames = 0;
           events.status("playing");
         }
       } else {

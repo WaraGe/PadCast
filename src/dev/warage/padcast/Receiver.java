@@ -58,15 +58,18 @@ final class Receiver extends Thread {
           if (!socket.getInetAddress().isSiteLocalAddress()) continue;
           try (Player decoder = new Player(surface, events, muted)) {
             player = decoder;
+            decoder.muted = muted;
             new Rtmp(socket, key, decoder).run();
           } catch (IOException | RuntimeException e) {
             if (!stopped)
               events.status(
-                  "KEY".equals(e.getMessage())
-                      ? "key"
-                      : "AVC".equals(e.getMessage())
-                          ? "format"
-                          : e instanceof EOFException ? "ended" : "retry");
+                  "NO_VIDEO".equals(e.getMessage())
+                      ? "noVideo"
+                      : "KEY".equals(e.getMessage())
+                          ? "key"
+                          : "AVC".equals(e.getMessage())
+                              ? "format"
+                              : e instanceof EOFException ? "ended" : "retry");
           } finally {
             player = null;
           }

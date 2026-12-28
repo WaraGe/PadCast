@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 if [[ -n ${ECJ:-} ]]; then compiler=(java -jar "$ECJ" -1.8 -proc:none); else compiler=(javac --release 8); fi
-"${compiler[@]}" -d "$d" src/dev/warage/padcast/{Rtmp,Avc}.java tests/Receive.java tests/AvcTest.java
+"${compiler[@]}" -d "$d" src/dev/warage/padcast/{Rtmp,Avc,VideoLayout}.java tests/LayoutTest.java tests/Receive.java tests/AvcTest.java
+java -cp "$d" dev.warage.padcast.LayoutTest
 java -cp "$d" AvcTest FwAAAAABQsAe/+EAGWdCwB7ZAKAv+XARAAADAAEAAAMAMg8WLkgBAAVoy4PLIA==
 for size in 1280x720 540x960; do
  : >"$d/log"
