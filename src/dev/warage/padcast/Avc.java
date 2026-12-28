@@ -2,6 +2,7 @@ package dev.warage.padcast;
 
 import java.io.*;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /** Convert AVCDecoderConfigurationRecord + length-prefixed NALs to Annex B. */
 public final class Avc {
@@ -44,14 +45,53 @@ public final class Avc {
     }
   }
 
+  private Avc(int length, byte[] sps, byte[] pps) throws IOException {
+    this.length = length;
+    this.sps = sps;
+    this.pps = pps;
+    dimensions();
+  }
+
+  private int nalLength(byte[] data, int p) throws IOException {
+    if (length > data.length - p) throw invalid();
+    int n = 0;
+    for (int i = 0; i < length; i++) n = (n << 8) | (data[p++] & 255);
+    if (n <= 0 || n > data.length - p) throw invalid();
+    return n;
+  }
+
+  // Some publishers change resolution with in-band SPS/PPS instead of a new FLV header.
+  // Only switch on an unambiguous pair followed by an IDR slice.
+  public Avc configForKeyFrame(byte[] data) throws IOException {
+    byte[] sequence = null, picture = null;
+    for (int p = 5; p < data.length; ) {
+      int n = nalLength(data, p);
+      p += length;
+      int type = data[p] & 31;
+      if (type == 7 || type == 8) {
+        if (n > 65535 || (type == 7 ? sequence != null : picture != null)) return this;
+        byte[] parameter = new byte[n + 4];
+        parameter[3] = 1;
+        System.arraycopy(data, p, parameter, 4, n);
+        if (type == 7) sequence = parameter;
+        else picture = parameter;
+      } else if (type >= 1 && type <= 5) {
+        if (type != 5 || sequence == null || picture == null) return this;
+        if (Arrays.equals(sequence, sps) && Arrays.equals(picture, pps)) return this;
+        return new Avc(length, sequence, picture);
+      }
+      p += n;
+    }
+    return this;
+  }
+
   public byte[] frame(byte[] data) throws IOException {
     int p = 5;
     ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
     while (p < data.length) {
-      if (p + length > data.length) throw invalid();
-      int n = 0;
-      for (int i = 0; i < length; i++) n = (n << 8) | (data[p++] & 255);
-      if (n <= 0 || n > data.length - p || out.size() + 4 + n > 4194304) throw invalid();
+      int n = nalLength(data, p);
+      p += length;
+      if (out.size() + 4 + n > 4194304) throw invalid();
       out.write(0);
       out.write(0);
       out.write(0);

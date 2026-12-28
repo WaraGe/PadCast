@@ -1,11 +1,49 @@
 import dev.warage.padcast.Avc;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Base64;
 
 public final class AvcTest {
+  private static byte[] keyFrame(int prefix, byte[]... units) {
+    ByteBuffer buffer = ByteBuffer.allocate(256);
+    buffer.put(new byte[] {23, 1, 0, 0, 0});
+    for (byte[] unit : units) {
+      for (int i = prefix - 1; i >= 0; i--) buffer.put((byte) (unit.length >>> (8 * i)));
+      buffer.put(unit);
+    }
+    return Arrays.copyOf(buffer.array(), buffer.position());
+  }
+
+  private static void checkRotation(Avc original, int prefix) throws IOException {
+    // Parameter sets from FFmpeg testsrc2, preceded by an SEI NAL as in a concatenated stream.
+    byte[] portrait = Base64.getDecoder().decode("Z2QAH6y0BaBQ2AiAAAADAIAAAA9HjBlQ");
+    byte[] landscape = Base64.getDecoder().decode("Z2QAH6y0B4CL94CIAAADAAgAAAMA9HjBlQ==");
+    byte[] pps = Base64.getDecoder().decode("aO8Pyw==");
+    byte[] idr = {101, 1};
+    byte[] frame = keyFrame(prefix, new byte[] {6, 1}, portrait, pps, idr);
+    Avc rotated = original.configForKeyFrame(frame);
+    if (rotated.width != 720 || rotated.height != 1280 || original.width != 640)
+      throw new AssertionError("portrait switch");
+    if (rotated.configForKeyFrame(frame) != rotated) throw new AssertionError("redundant restart");
+    if (!Arrays.equals(original.frame(frame), rotated.frame(frame)))
+      throw new AssertionError("prefix changed");
+    if (rotated.configForKeyFrame(keyFrame(prefix, landscape, idr)) != rotated
+        || rotated.configForKeyFrame(keyFrame(prefix, landscape, pps, new byte[] {65})) != rotated
+        || rotated.configForKeyFrame(keyFrame(prefix, landscape, portrait, pps, idr)) != rotated)
+      throw new AssertionError("ambiguous or incomplete switch");
+    Avc back = rotated.configForKeyFrame(keyFrame(prefix, landscape, pps, idr));
+    if (back.width != 960 || back.height != 540) throw new AssertionError("landscape switch");
+    try {
+      original.configForKeyFrame(Arrays.copyOf(frame, frame.length - 1));
+      throw new AssertionError("truncated IDR");
+    } catch (IOException expected) {
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     // AVC sequence header, SPS and PPS from a synthetic baseline frame.
-    byte[] header = java.util.Base64.getDecoder().decode(args[0]);
+    byte[] header = Base64.getDecoder().decode(args[0]);
     Avc a = new Avc(header);
     if (a.width != 640 || a.height != 360) throw new AssertionError();
     for (int n = 0; n < header.length; n++) {
@@ -29,6 +67,7 @@ public final class AvcTest {
       byte[] next = header.clone();
       next[9] = (byte) (0xfc | (prefix - 1));
       Avc changed = new Avc(next);
+      checkRotation(changed, prefix);
       if (!Arrays.equals(a.sps, changed.sps) || !Arrays.equals(a.pps, changed.pps))
         throw new AssertionError();
       byte[] frame = new byte[5 + prefix + 2];
@@ -40,6 +79,6 @@ public final class AvcTest {
       if (!Arrays.equals(changed.frame(frame), new byte[] {0, 0, 0, 1, 65, 10}))
         throw new AssertionError("prefix " + prefix);
     }
-    System.out.println("PASS SPS cropping, truncation and NAL lengths");
+    System.out.println("PASS SPS cropping, truncation, NAL lengths and in-band rotation");
   }
 }

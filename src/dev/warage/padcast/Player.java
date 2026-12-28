@@ -64,6 +64,21 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     stopSound();
   }
 
+  private void configureVideo(Avc next) throws IOException {
+    avc = next;
+    release(video);
+    video = null;
+    waitKey = true;
+    MediaFormat f = MediaFormat.createVideoFormat("video/avc", avc.width, avc.height);
+    f.setByteBuffer("csd-0", ByteBuffer.wrap(avc.sps));
+    f.setByteBuffer("csd-1", ByteBuffer.wrap(avc.pps));
+    f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2097152);
+    video = MediaCodec.createDecoderByType("video/avc");
+    video.configure(f, display, null, 0);
+    video.start();
+    events.size(avc.width, avc.height);
+  }
+
   public void packet(boolean picture, byte[] b, long ms) throws IOException {
     bytes += b.length;
     if (!picture && video != null) drain(video, true);
@@ -76,20 +91,14 @@ final class Player implements Rtmp.Sink, AutoCloseable {
           avc = next;
           return;
         }
-        avc = next;
-        release(video);
-        video = null;
-        waitKey = true;
-        MediaFormat f = MediaFormat.createVideoFormat("video/avc", avc.width, avc.height);
-        f.setByteBuffer("csd-0", ByteBuffer.wrap(avc.sps));
-        f.setByteBuffer("csd-1", ByteBuffer.wrap(avc.pps));
-        f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2097152);
-        video = MediaCodec.createDecoderByType("video/avc");
-        video.configure(f, display, null, 0);
-        video.start();
-        events.size(avc.width, avc.height);
+        configureVideo(next);
       } else if (b[1] == 1 && video != null) {
-        if (waitKey && ((b[0] & 255) >> 4) != 1) return;
+        boolean keyFrame = ((b[0] & 255) >> 4) == 1;
+        if (waitKey && !keyFrame) return;
+        if (keyFrame) {
+          Avc next = avc.configForKeyFrame(b);
+          if (next != avc) configureVideo(next);
+        }
         int offset = (b[2] << 16) | ((b[3] & 255) << 8) | (b[4] & 255);
         waitKey = !feed(video, avc.frame(b), 0, (ms + offset) * 1000, true);
       }
