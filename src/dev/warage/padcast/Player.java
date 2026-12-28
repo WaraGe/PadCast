@@ -34,8 +34,11 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   }
 
   public void published() {
-    last = System.nanoTime();
     events.status("connected");
+  }
+
+  public boolean waitingForVideo() {
+    return !started;
   }
 
   private static void release(MediaCodec codec) {
@@ -62,7 +65,6 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   }
 
   public void packet(boolean picture, byte[] b, long ms) throws IOException {
-    if (!started && System.nanoTime() - last >= 15000000000L) throw new IOException("NO_VIDEO");
     bytes += b.length;
     if (!picture && video != null) drain(video, true);
     if (picture) {

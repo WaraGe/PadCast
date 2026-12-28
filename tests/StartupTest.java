@@ -1,0 +1,123 @@
+package dev.warage.padcast;
+
+import java.io.*;
+import java.net.*;
+
+/** Feed a publisher in separate socket reads without sleeping or opening a port. */
+public final class StartupTest {
+  static class Publisher extends Socket implements Rtmp.Sink {
+    long now;
+    int timeout, read;
+    boolean started;
+    final boolean sendVideo;
+    final ByteArrayOutputStream replies = new ByteArrayOutputStream();
+
+    Publisher(boolean video) {
+      sendVideo = video;
+    }
+
+    public void published() {}
+
+    public boolean waitingForVideo() {
+      return !started;
+    }
+
+    public void packet(boolean video, byte[] data, long ms) {
+      started = video;
+    }
+
+    public void setTcpNoDelay(boolean value) {}
+
+    public void setSoTimeout(int ms) {
+      timeout = ms;
+    }
+
+    public OutputStream getOutputStream() {
+      return replies;
+    }
+
+    private byte[] message(int type, byte[] data) throws IOException {
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      DataOutputStream d = new DataOutputStream(out);
+      d.writeInt(3 << 24);
+      d.writeInt(data.length << 8 | type);
+      d.writeInt(0);
+      d.write(data);
+      return out.toByteArray();
+    }
+
+    private byte[] command(String name) throws IOException {
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      DataOutputStream d = new DataOutputStream(out);
+      d.writeByte(2);
+      d.writeUTF(name);
+      d.writeByte(0);
+      d.writeDouble(1);
+      d.writeByte(5);
+      if (name.equals("publish")) {
+        d.writeByte(2);
+        d.writeUTF("test");
+      }
+      return message(20, out.toByteArray());
+    }
+
+    public InputStream getInputStream() {
+      return new InputStream() {
+        public int read() {
+          throw new AssertionError("Expected buffered reads");
+        }
+
+        public int read(byte[] b, int off, int len) throws IOException {
+          byte[] next;
+          switch (read++) {
+            case 0:
+              next = new byte[3073];
+              next[0] = 3;
+              break;
+            case 1:
+              next = command("connect");
+              break;
+            case 2:
+              next = command("publish");
+              break;
+            case 3:
+              now += 10_000_000_000L;
+              next = message(4, new byte[] {0, 6, 0, 0, 0, 1});
+              break;
+            case 4:
+              if (timeout != 5000) throw new AssertionError("Read budget: " + timeout);
+              now += sendVideo ? 4_000_000_000L : 5_000_000_000L;
+              if (!sendVideo) throw new SocketTimeoutException();
+              next = message(9, new byte[] {23, 1, 0, 0, 0, 1});
+              break;
+            case 5:
+              if (timeout != 15000) throw new AssertionError("Playback budget: " + timeout);
+              now += 2_000_000_000L;
+              next = command("deleteStream");
+              break;
+            default:
+              throw new AssertionError("Unexpected read");
+          }
+          System.arraycopy(next, 0, b, off, next.length);
+          return next.length;
+        }
+      };
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
+    for (boolean video : new boolean[] {false, true}) {
+      Publisher p = new Publisher(video);
+      try {
+        new Rtmp(p, "test", p, () -> p.now).run();
+        throw new AssertionError("Session did not terminate");
+      } catch (EOFException done) {
+        if (!video || !p.started) throw done;
+      } catch (IOException e) {
+        if (video || !"NO_VIDEO".equals(e.getMessage())) throw e;
+      }
+      if (p.read != (video ? 6 : 5)) throw new AssertionError("Missing read");
+    }
+    System.out.println("PASS first video deadline and normal playback timeout");
+  }
+}

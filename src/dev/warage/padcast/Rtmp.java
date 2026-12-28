@@ -2,14 +2,21 @@ package dev.warage.padcast;
 
 import java.io.*;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.*;
+import java.util.function.LongSupplier;
 
 /** One RTMP/AMF0 publishing session. No playback, forwarding or file output. */
 public final class Rtmp {
   public interface Sink {
     void published();
+
+    // Recording sinks have no decoder. Playback sinks wait for the first rendered frame.
+    default boolean waitingForVideo() {
+      return false;
+    }
 
     void packet(boolean video, byte[] data, long millis) throws IOException;
   }
@@ -32,14 +39,45 @@ public final class Rtmp {
   private boolean accepted, connected;
   private int unit = 128, reserved;
   private long received, acknowledged, window = 2500000;
-  private final long deadline = System.nanoTime() + 12000000000L;
+  private final LongSupplier clock;
+  private long deadline;
+  private boolean starting = true;
 
   public Rtmp(Socket s, String key, Sink sink) throws IOException {
+    this(s, key, sink, System::nanoTime);
+  }
+
+  Rtmp(Socket s, String key, Sink sink, LongSupplier clock) throws IOException {
+    this.clock = clock;
     this.socket = s;
     this.key = key;
     this.sink = sink;
-    in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
+    // Cap each underlying read, even inside readFully. A ping or partial message must not
+    // restart the first-frame timer and hold the only receiver slot indefinitely.
+    InputStream timed =
+        new FilterInputStream(s.getInputStream()) {
+          @Override
+          public int read(byte[] b, int off, int len) throws IOException {
+            if (!starting) return super.read(b, off, len);
+            long remaining = remainingNanos();
+            int ms = (int) ((remaining + 999_999L) / 1_000_000L);
+            socket.setSoTimeout(accepted ? ms : Math.min(6500, ms));
+            try {
+              return super.read(b, off, len);
+            } catch (SocketTimeoutException timeout) {
+              if (accepted) throw new IOException("NO_VIDEO", timeout);
+              throw timeout;
+            }
+          }
+        };
+    in = new DataInputStream(new BufferedInputStream(timed, 65536));
     out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream()));
+  }
+
+  private long remainingNanos() throws IOException {
+    long left = deadline - clock.getAsLong();
+    if (left <= 0) throw new IOException(accepted ? "NO_VIDEO" : "Timeout");
+    return left;
   }
 
   private int u8() throws IOException {
@@ -171,7 +209,6 @@ public final class Rtmp {
           throw new IOException("KEY");
         }
         accepted = true;
-        socket.setSoTimeout(15000);
         control(4, 1, 0);
         reply(
             1,
@@ -182,8 +219,12 @@ public final class Rtmp {
               "level", "status", "code", "NetStream.Publish.Start", "description", "Publishing"
             });
         sink.published();
+        starting = sink.waitingForVideo();
+        deadline = clock.getAsLong() + 15_000_000_000L;
+        socket.setSoTimeout(15000);
         break;
       case "FCUnpublish":
+        starting = false;
         finishPublisher();
         throw new EOFException();
       case "deleteStream":
@@ -241,13 +282,19 @@ public final class Rtmp {
         break;
       case 8:
       case 9:
-        if (accepted) sink.packet(c.type == 9, c.data, c.clock);
+        if (accepted) {
+          sink.packet(c.type == 9, c.data, c.clock);
+          if (starting && !sink.waitingForVideo()) {
+            starting = false;
+            socket.setSoTimeout(15000);
+          }
+        }
         break;
     }
   }
 
   public void run() throws IOException {
-    socket.setSoTimeout(6500);
+    deadline = clock.getAsLong() + 12_000_000_000L;
     socket.setTcpNoDelay(true);
     if (in.readUnsignedByte() != 3) throw new IOException("RTMP version");
     byte[] c1 = new byte[1536], s1 = new byte[1536];
@@ -261,7 +308,7 @@ public final class Rtmp {
     in.readFully(c1);
     received = 3073;
     while (!socket.isClosed()) {
-      if (!accepted && System.nanoTime() > deadline) throw new IOException("Timeout");
+      if (starting) remainingNanos();
       int b = u8(), fmt = b >>> 6, cs = b & 63;
       if (cs == 0) cs = 64 + u8();
       else if (cs == 1) cs = 64 + u8() + (u8() << 8);
