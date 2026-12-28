@@ -18,13 +18,12 @@ import java.util.*;
 
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
   private static final int BG = 0xff090d1b,
-      CARD = 0xff141c30,
-      LINE = 0xff27344d,
       WHITE = 0xfff2f6ff,
       SOFT = 0xffabbad4,
       MINT = 0xff65e6cf,
       VIOLET = 0xffbaa6ff;
   private FrameLayout root, stage, screen;
+  private GlassTabs navigation, connectionModes;
   private SurfaceView surface;
   private View controls;
   private TextView stats, mute;
@@ -142,7 +141,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   private LinearLayout card() {
     LinearLayout v = box(false);
-    v.setBackground(shape(CARD, 24, LINE));
+    v.setBackground(Glass.surface(this, 26, false));
     pad(v, 20, 20);
     return v;
   }
@@ -171,7 +170,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     v.setBackground(
         new RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x406887ff),
-            shape(primary ? MINT : 0xff222e47, 16, 0),
+            Glass.surface(this, 32, primary),
             null));
     v.setOnClickListener(listener);
     v.setFocusable(true);
@@ -506,9 +505,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     screen.removeAllViews();
     screen.setVisibility(View.VISIBLE);
     screen.setClickable(true);
-    screen.setBackground(
-        new GradientDrawable(
-            GradientDrawable.Orientation.TL_BR, new int[] {0xff101b31, BG, 0xff100e24}));
+    screen.setBackground(new Glass.Sky());
     int width = getResources().getConfiguration().screenWidthDp;
     boolean wide = width >= 720;
     LinearLayout body = box(false);
@@ -526,7 +523,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             receiver != null ? MINT : SOFT,
             true);
     pad(badge, 13, 8);
-    badge.setBackground(shape(CARD, 18, LINE));
+    badge.setBackground(Glass.surface(this, 18, false));
     bar.addView(badge);
     body.addView(bar);
     gap(body, 14);
@@ -537,11 +534,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
     if (tab == 0) {
       if (receiver == null) {
-        LinearLayout modes = box(true);
-        fill(modes, button("AirPlay", air, v -> mode(true)));
-        gap(modes, 8);
-        fill(modes, button("RTMP", !air, v -> mode(false)));
-        content.addView(modes);
+        if (connectionModes == null)
+          connectionModes =
+              new GlassTabs(
+                  this, new String[] {"AirPlay", "RTMP"}, air ? 0 : 1, false, i -> mode(i == 0));
+        connectionModes.attach(content, air ? 0 : 1, 420);
         gap(content, 14);
       }
       LinearLayout layout = box(wide);
@@ -712,13 +709,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       sw.setChecked(muted);
       sw.setMinHeight(dp(52));
       sw.setOnCheckedChangeListener((v, on) -> setMute(on));
+      Glass.toggle(sw);
       c.addView(sw);
+      gap(c, 8);
       Switch zoom = new Switch(this);
       zoom.setText(t("화면 채우기", "Fill screen"));
       zoom.setTextColor(WHITE);
       zoom.setChecked(crop);
       zoom.setMinHeight(dp(52));
       zoom.setOnCheckedChangeListener((v, on) -> setCrop(on));
+      Glass.toggle(zoom);
       c.addView(zoom);
       gap(c, 18);
       line(
@@ -743,36 +743,39 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     gap(content, 12);
     gap(body, 10);
-    LinearLayout nav = box(true);
-    nav.setBackground(shape(CARD, 24, LINE));
-    pad(nav, 6, 6);
-    String[] labels =
-        ko ? new String[] {"수신", "사용법", "설정"} : new String[] {"Cast", "Guide", "Settings"};
-    for (int i = 0; i < 3; i++) {
-      final int index = i;
-      TextView v =
-          button(
-              labels[i],
-              i == tab,
-              x -> {
+    if (navigation == null) {
+      String[] labels =
+          ko ? new String[] {"수신", "사용법", "설정"} : new String[] {"Cast", "Guide", "Settings"};
+      navigation =
+          new GlassTabs(
+              this,
+              labels,
+              tab,
+              true,
+              index -> {
                 tab = index;
                 home();
               });
-      v.setSelected(i == tab);
-      fill(nav, v);
-      if (i < 2) gap(nav, 5);
     }
-    body.addView(nav);
+    navigation.attach(body, tab, 440);
+  }
+
+  private void styleDialog(AlertDialog dialog) {
+    Window window = dialog.getWindow();
+    if (window != null)
+      window.setBackgroundDrawable(new InsetDrawable(Glass.panel(this, 28), dp(12)));
   }
 
   private void license() {
     try (java.io.InputStream in = getAssets().open("ZXING-LICENSE.txt");
         Scanner s = new Scanner(in, "UTF-8")) {
-      new AlertDialog.Builder(this)
-          .setTitle("ZXing")
-          .setMessage(s.useDelimiter("\\A").next())
-          .setPositiveButton(android.R.string.ok, null)
-          .show();
+      AlertDialog dialog =
+          new AlertDialog.Builder(this)
+              .setTitle("ZXing")
+              .setMessage(s.useDelimiter("\\A").next())
+              .setPositiveButton(android.R.string.ok, null)
+              .show();
+      styleDialog(dialog);
     } catch (Exception e) {
       toast("Apache License 2.0");
     }
@@ -801,6 +804,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
               .setView(iv)
               .setPositiveButton(android.R.string.ok, null)
               .show();
+      styleDialog(qrDialog);
     } catch (Exception e) {
       toast(t("주소를 직접 입력하세요", "Enter the address manually"));
     }
@@ -902,7 +906,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                   | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                   | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     LinearLayout overlay = box(false);
-    overlay.setBackground(shape(0xdd10192c, 22, LINE));
+    overlay.setBackground(Glass.panel(this, 28));
     pad(overlay, 12, 10);
     stats = text(detail.isEmpty() ? "LIVE   ·   PadCast" : detail, 13, MINT, true);
     stats.setGravity(Gravity.CENTER);
