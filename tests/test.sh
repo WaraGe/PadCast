@@ -10,6 +10,9 @@ java -cp "$d" AvcTest FwAAAAABQsAe/+EAGWdCwB7ZAKAv+XARAAADAAEAAAMAMg8WLkgBAAVoy4
 sizes=(1280x720 540x960)
 if [[ -n ${PAD_SIZE:-} ]]; then sizes=("$PAD_SIZE"); fi
 rate=${PAD_RATE:-15}
+pacing=(-re)
+limits=(-maxrate 5M -bufsize 5M)
+if [[ ${PAD_BURST:-0} == 1 ]]; then pacing=(); limits=(); fi
 for size in "${sizes[@]}"; do
  : >"$d/log"
  java -cp "$d" Receive "$d/out.h264" "$((rate*2))" >"$d/log" &
@@ -17,9 +20,9 @@ for size in "${sizes[@]}"; do
  for i in {1..100}; do grep -q PORT "$d/log" && break; sleep .05; done
  port=$(awk '/PORT/{print $2}' "$d/log")
  cast(){
-   ffmpeg -nostdin -v error -f lavfi -i "testsrc2=size=$size:rate=$rate" \
+   ffmpeg -nostdin -v error "${pacing[@]}" -f lavfi -i "testsrc2=size=$size:rate=$rate" \
      -f lavfi -i sine=frequency=440 -t 2 -c:v libx264 -threads 2 -pix_fmt yuv420p \
-     -preset veryfast -tune zerolatency -profile:v "${PAD_PROFILE:-high}" -g "${PAD_GOP:-60}" \
+     -preset veryfast -tune zerolatency "${limits[@]}" -profile:v "${PAD_PROFILE:-high}" -g "${PAD_GOP:-60}" \
      -c:a aac -ar "${PAD_HZ:-44100}" -ac "${PAD_CHANNELS:-1}" \
      -f flv "rtmp://127.0.0.1:$port/live/$1"
  }

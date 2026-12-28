@@ -280,7 +280,9 @@ public final class Rtmp {
           c.data = null;
         }
       }
-      if (received - acknowledged >= window / 2) {
+      // Leave room for another chunk and its largest header before the peer has to pause.
+      long ackAt = Math.max(window / 2, window - unit - 18L);
+      if (received - acknowledged >= ackAt) {
         control(3, received, 0);
         acknowledged = received;
       }
