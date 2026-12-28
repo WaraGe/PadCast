@@ -23,7 +23,7 @@ No iPhone app is required. The tablet needs a separate [AirPlay Receiver](https:
 3. Start reception in the receiver app and check the displayed name.
 4. In iPhone **Control Center → Screen Mirroring**, select that name. Choose **Stop Mirroring** when done.
 
-The companion app handles AirPlay discovery and playback under its own receiver name. Add the PadCast tile in Quick Settings to open PadCast with your last selected mode.
+The companion app handles AirPlay discovery and playback under its own receiver name. Add the PadCast tile in Quick Settings to open PadCast with your last selected mode. On Android 13 and later, you can also request the tile in PadCast settings.
 
 ## Receive directly in PadCast with RTMP
 

@@ -8,6 +8,7 @@ import android.graphics.drawable.*;
 import android.net.*;
 import android.os.*;
 import android.view.*;
+import android.view.accessibility.AccessibilityManager;
 import android.widget.*;
 import com.google.zxing.*;
 import com.google.zxing.common.BitMatrix;
@@ -196,6 +197,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     surface = new SurfaceView(this);
     surface.getHolder().addCallback(this);
     stage.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+    stage.setContentDescription(t("재생 버튼 표시", "Show playback controls"));
     stage.setOnClickListener(
         v -> {
           if (playing) showControls();
@@ -702,6 +704,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
           c,
           t("빠른 실행", "Quick access"),
           t("빠른 설정의 편집 메뉴에서 PadCast 타일을 추가하세요.", "Edit Quick Settings and add the PadCast tile."));
+      if (Build.VERSION.SDK_INT >= 33)
+        c.addView(button(t("빠른 설정에 추가", "Add to Quick Settings"), false, v -> requestTile()));
       gap(c, 18);
       line(
           c,
@@ -781,6 +785,29 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
   }
 
+  private void requestTile() {
+    if (Build.VERSION.SDK_INT < 33) return;
+    try {
+      getSystemService(StatusBarManager.class)
+          .requestAddTileService(
+              new ComponentName(this, CastTile.class),
+              "PadCast",
+              Icon.createWithResource(this, R.drawable.ic_tile),
+              getMainExecutor(),
+              result -> {
+                if (isDestroyed()) return;
+                if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED)
+                  toast(t("이미 추가된 타일입니다.", "Tile already added."));
+                else if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED)
+                  toast(t("빠른 설정에 추가했습니다.", "Added to Quick Settings."));
+                else if (result != StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED)
+                  toast(t("빠른 설정에서 직접 추가하세요.", "Add the tile manually in Quick Settings."));
+              });
+    } catch (RuntimeException unavailable) {
+      toast(t("빠른 설정에서 직접 추가하세요.", "Add the tile manually in Quick Settings."));
+    }
+  }
+
   private void setMute(boolean value) {
     muted = value;
     prefs.edit().putBoolean("muted", value).apply();
@@ -821,7 +848,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     if (isInPictureInPictureMode()) return;
     controls.setVisibility(View.VISIBLE);
     handler.removeCallbacks(hide);
-    handler.postDelayed(hide, 4200);
+    AccessibilityManager accessibility = getSystemService(AccessibilityManager.class);
+    if (accessibility.isTouchExplorationEnabled()) return;
+    int timeout = 6000;
+    if (Build.VERSION.SDK_INT >= 29)
+      timeout =
+          accessibility.getRecommendedTimeoutMillis(
+              timeout,
+              AccessibilityManager.FLAG_CONTENT_CONTROLS | AccessibilityManager.FLAG_CONTENT_TEXT);
+    handler.postDelayed(hide, timeout);
   }
 
   private void playerScreen() {
