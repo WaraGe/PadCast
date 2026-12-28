@@ -41,4 +41,4 @@ jobs:
           done
       - name: Reconnect for ten minutes
         if: success() || failure()
-        run: bash tests/soak.sh 600
+        run: bash tests/soak.sh 600 10

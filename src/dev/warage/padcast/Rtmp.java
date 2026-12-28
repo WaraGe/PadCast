@@ -184,9 +184,32 @@ public final class Rtmp {
         sink.published();
         break;
       case "FCUnpublish":
+        finishPublisher();
+        throw new EOFException();
       case "deleteStream":
       case "closeStream":
         throw new EOFException();
+    }
+  }
+
+  private void finishPublisher() throws IOException {
+    // FFmpeg may send deleteStream in a separate write after FCUnpublish.
+    // Give that final write a short grace period, without holding the next sender indefinitely.
+    if (!accepted) return;
+    long end = System.nanoTime() + 200_000_000L;
+    byte[] tail = new byte[4096];
+    int used = 0;
+    while (used < tail.length) {
+      long left = end - System.nanoTime();
+      if (left <= 0) return;
+      socket.setSoTimeout((int) Math.max(1L, left / 1_000_000L));
+      try {
+        int n = in.read(tail, used, tail.length - used);
+        if (n < 0) return;
+        used += n;
+      } catch (java.net.SocketTimeoutException done) {
+        return;
+      }
     }
   }
 

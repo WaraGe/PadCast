@@ -24,6 +24,8 @@ public final class Soak implements Rtmp.Sink {
 
   public static void main(String[] args) throws Exception {
     int seconds = Integer.parseInt(args[0]);
+    int segment = args.length > 2 ? Integer.parseInt(args[2]) : 60;
+    if (seconds < 1 || segment < 1) throw new IllegalArgumentException("Positive durations required");
     long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
     long frames = 0, audio = 0;
     int n = 0;
@@ -35,7 +37,7 @@ public final class Soak implements Rtmp.Sink {
         int duration =
             (int)
                 Math.max(
-                    1, Math.min(60, TimeUnit.NANOSECONDS.toSeconds(until - System.nanoTime())));
+                    1, Math.min(segment, TimeUnit.NANOSECONDS.toSeconds(until - System.nanoTime())));
         Process p =
             new ProcessBuilder(
                     "ffmpeg",
@@ -64,7 +66,10 @@ public final class Soak implements Rtmp.Sink {
           } catch (EOFException expected) {
           }
         } finally {
-          if (!p.waitFor(10, TimeUnit.SECONDS)) p.destroyForcibly();
+          if (!p.waitFor(10, TimeUnit.SECONDS)) {
+            p.destroyForcibly().waitFor();
+            throw new AssertionError("Publisher did not exit");
+          }
         }
         if (p.exitValue() != 0
             || !(sink.width + "x" + sink.height).equals(size)

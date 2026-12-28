@@ -40,7 +40,7 @@ Check motion, orientation, mute, reconnect and background shutdown. Repeat with 
 
 ## Reconnection soak and Android checks
 
-Run `bash tests/soak.sh 125` for a short check or `bash tests/soak.sh 10800` for three hours. This uses a loopback listener, a 48 MiB Java heap and real-time FFmpeg publishers alternating 640×360 and 360×640 every minute. It checks parsed AVC dimensions and packet counts, not display rendering or audio quality.
+Run `bash tests/soak.sh 125` for a short check or `bash tests/soak.sh 10800` for three hours. For more frequent reconnects, pass the maximum session duration as a second argument. For example, `bash tests/soak.sh 600 10` switches orientation about every ten seconds for ten minutes. The default uses a loopback listener, a 48 MiB Java heap and real-time FFmpeg publishers alternating 640×360 and 360×640 every minute. It checks parsed AVC dimensions and packet counts, not display rendering or audio quality.
 
 - With the companion absent, check the release link. After installing it, return to PadCast and verify that the button opens the receiver. Check discovery, playback and disconnect on an iPhone on the same LAN.
 - Add the tile in Quick Settings. Check cold launch and reopening an active stream.
