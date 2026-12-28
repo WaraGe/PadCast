@@ -9,6 +9,7 @@ import android.net.*;
 import android.os.*;
 import android.view.*;
 import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
 import com.google.zxing.*;
 import com.google.zxing.common.BitMatrix;
@@ -26,6 +27,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private GlassTabs navigation, connectionModes;
   private SurfaceView surface;
   private View controls;
+  private int consumedControlKey = KeyEvent.KEYCODE_UNKNOWN;
   private TextView stats, mute;
   private SharedPreferences prefs;
   private Receiver receiver;
@@ -167,11 +169,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     v.setGravity(Gravity.CENTER);
     v.setMinHeight(dp(48));
     pad(v, 16, 8);
+    StateListDrawable background = new StateListDrawable();
+    GradientDrawable focused = Glass.surface(this, Glass.INNER, primary);
+    focused.setStroke(dp(3), 0xff214b91);
+    background.addState(new int[] {android.R.attr.state_focused}, focused);
+    background.addState(new int[0], Glass.surface(this, Glass.INNER, primary));
     v.setBackground(
         new RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x406887ff),
-            Glass.surface(this, Glass.INNER, primary),
+            background,
             null));
+    v.setAccessibilityDelegate(
+        new View.AccessibilityDelegate() {
+          @Override
+          public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(host, info);
+            info.setClassName(Button.class.getName());
+          }
+        });
     v.setOnClickListener(listener);
     v.setFocusable(true);
     return v;
@@ -266,12 +281,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     surface = new SurfaceView(this);
     surface.getHolder().addCallback(this);
     stage.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-    stage.setContentDescription(t("재생 버튼 표시", "Show playback controls"));
+    stage.setContentDescription(t("재생 조작 버튼 표시", "Show playback controls"));
     stage.setOnClickListener(
         v -> {
           if (playing) showControls();
         });
+    stage.setFocusable(false);
     screen = new FrameLayout(this);
+    screen.setFocusable(false);
+    screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     root.addView(screen);
     root.setOnApplyWindowInsetsListener(
         (v, in) -> {
@@ -673,6 +691,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   private void home() {
     if (playing) return;
+    handler.removeCallbacks(hide);
+    controls = null;
+    stats = mute = null;
+    stage.setClickable(false);
+    stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null)
       getWindow().getInsetsController().show(WindowInsets.Type.systemBars());
     else
@@ -789,10 +812,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                   + " hide notifications."));
       line(
           c,
-          t("종료하기", "Disconnect"),
+          t("재생 조작과 종료", "Controls and disconnecting"),
           t(
-              "영상을 탭하면 조작 버튼이 나타납니다. 수신을 종료하거나 다른 앱으로 이동하면 주소와 키가 만료됩니다.",
-              "Tap the video for controls. Stopping or leaving PadCast expires the key."));
+              "영상을 탭하거나 Tab 키로 버튼을 표시하세요. 방향키로 이동하고 Enter로 선택하세요. Esc는 버튼만 숨깁니다.\n"
+                  + "수신을 종료하거나 다른 앱으로 이동하면 주소와 키가 만료됩니다. 작은 창에서는 수신이 유지됩니다.",
+              "Tap the video or press Tab to show controls. Use arrow keys to move and Enter to select."
+                  + " Esc hides the controls.\nStopping reception or leaving PadCast expires the address"
+                  + " and key. Picture-in-picture keeps the session active."));
     } else {
       LinearLayout c = card();
       content.addView(c);
@@ -987,6 +1013,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     if (!playing) return;
     if (mini) {
       handler.removeCallbacks(hide);
+      stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
       controls.setVisibility(View.GONE);
       updateMiniPlayer();
       fit();
@@ -1008,6 +1035,50 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     handler.postDelayed(hide, timeout);
   }
 
+  @Override
+  public boolean dispatchKeyEvent(KeyEvent event) {
+    int key = event.getKeyCode();
+    boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+    // Consume the rest of a reveal gesture so the same press cannot activate a button.
+    if (key != KeyEvent.KEYCODE_UNKNOWN && key == consumedControlKey) {
+      if (!down) consumedControlKey = KeyEvent.KEYCODE_UNKNOWN;
+      if (!down || event.getRepeatCount() > 0) return true;
+      consumedControlKey = KeyEvent.KEYCODE_UNKNOWN;
+    }
+    if (!playing
+        || controls == null
+        || isInPictureInPictureMode()
+        || !down
+        || event.isCtrlPressed()
+        || event.isAltPressed()
+        || event.isMetaPressed())
+      return super.dispatchKeyEvent(event);
+    switch (key) {
+      case KeyEvent.KEYCODE_ESCAPE:
+        handler.removeCallbacks(hide);
+        hide.run();
+        consumedControlKey = key;
+        return true;
+      case KeyEvent.KEYCODE_TAB:
+      case KeyEvent.KEYCODE_DPAD_UP:
+      case KeyEvent.KEYCODE_DPAD_DOWN:
+      case KeyEvent.KEYCODE_DPAD_LEFT:
+      case KeyEvent.KEYCODE_DPAD_RIGHT:
+      case KeyEvent.KEYCODE_DPAD_CENTER:
+      case KeyEvent.KEYCODE_ENTER:
+      case KeyEvent.KEYCODE_NUMPAD_ENTER:
+        boolean reveal = controls.getVisibility() != View.VISIBLE || !controls.hasFocus();
+        showControls();
+        if (reveal) {
+          mute.requestFocusFromTouch();
+          consumedControlKey = key;
+          return true;
+        }
+        break;
+    }
+    return super.dispatchKeyEvent(event);
+  }
+
   private void playerScreen() {
     if (isInPictureInPictureMode()) {
       fit();
@@ -1015,6 +1086,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     if (qrDialog != null) qrDialog.dismiss();
     screen.removeAllViews();
+    stage.setClickable(true);
+    stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
     root.setBackgroundColor(Color.BLACK);
     screen.setBackgroundColor(Color.TRANSPARENT);
     screen.setClickable(false);
@@ -1030,8 +1103,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
               View.SYSTEM_UI_FLAG_FULLSCREEN
                   | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                   | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    // Measure against the actual inset window, including narrow split-screen panes.
+    ScrollView panel =
+        new ScrollView(this) {
+          @Override
+          protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = Math.min(dp(440), MeasureSpec.getSize(widthSpec));
+            super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightSpec);
+          }
+        };
+    panel.setBackground(Glass.panel(this, Glass.OUTER));
+    panel.setClipToOutline(true);
+    panel.setFocusable(false);
+    panel.setOnScrollChangeListener(
+        (v, x, y, oldX, oldY) -> {
+          if (playing && controls == v && v.isShown()) showControls();
+        });
     LinearLayout overlay = box(false);
-    overlay.setBackground(Glass.panel(this, Glass.OUTER));
     pad(overlay, 16, 16);
     stats = text(detail.isEmpty() ? "LIVE   ·   PadCast" : detail, 13, ACCENT, true);
     stats.setGravity(Gravity.CENTER);
@@ -1069,14 +1157,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       fill(tools, button(t("작은 창", "PiP"), false, v -> miniPlayer()));
     }
     overlay.addView(tools);
+    panel.addView(overlay, new ScrollView.LayoutParams(-1, -2));
     FrameLayout.LayoutParams p =
-        new FrameLayout.LayoutParams(
-            Math.min(dp(440), getResources().getDisplayMetrics().widthPixels - dp(32)),
-            -2,
-            Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
-    p.bottomMargin = dp(16);
-    screen.addView(overlay, p);
-    controls = overlay;
+        new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+    p.setMargins(dp(16), dp(8), dp(16), dp(16));
+    screen.addView(panel, p);
+    controls = panel;
     showControls();
     fit();
   }
