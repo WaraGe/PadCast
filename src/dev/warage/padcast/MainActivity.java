@@ -182,10 +182,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private void line(LinearLayout v, String label, String message) {
+    line(v, label, text(message, 14, SOFT, false));
+  }
+
+  private void line(LinearLayout v, String label, View description) {
     if (v.getChildCount() > 0) gap(v, 24);
     TextView title = text(label, 16, INK, true);
     v.addView(title);
-    TextView description = text(message, 14, SOFT, false);
     if (tab == 1) {
       boolean initial = v.getChildCount() == 1;
       description.setVisibility(initial ? View.VISIBLE : View.GONE);
@@ -206,7 +209,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             title.setContentDescription(
                 label + t(show ? ", 접기" : ", 펼치기", show ? ", collapse" : ", expand"));
           });
-      if (receiver != null && message.startsWith("rtmp://")) description.setTextIsSelectable(true);
     }
     description.setPadding(0, dp(8), 0, 0);
     v.addView(description);
@@ -311,8 +313,46 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     return list;
   }
 
+  private String serverUrl() {
+    return "rtmp://" + address.getHostAddress() + ":1935/live";
+  }
+
   private String url() {
-    return "rtmp://" + address.getHostAddress() + ":1935/live/" + key;
+    return serverUrl() + "/" + key;
+  }
+
+  private View connectionFields() {
+    if (receiver == null)
+      return text(
+          t("수신을 시작하면 서버 주소와 키가 여기에 표시됩니다.", "Start the receiver to see both fields."),
+          14,
+          SOFT,
+          false);
+    LinearLayout fields = box(false);
+    TextView values = text(serverUrl() + "\n" + key, 14, SOFT, false);
+    values.setTextIsSelectable(true);
+    fields.addView(values);
+    gap(fields, 16);
+    LinearLayout row = box(true);
+    fill(
+        row,
+        button(
+            t("서버 주소 복사", "Copy server URL"),
+            false,
+            v -> {
+              if (receiver != null) copy(serverUrl());
+            }));
+    gap(row, 8);
+    fill(
+        row,
+        button(
+            t("키 복사", "Copy key"),
+            false,
+            v -> {
+              if (receiver != null) copy(key);
+            }));
+    fields.addView(row);
+    return fields;
   }
 
   private void start() {
@@ -726,12 +766,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     } else if (tab == 1) {
       LinearLayout c = card();
       content.addView(c);
-      line(
-          c,
-          t("주소와 키를 따로 입력할 때", "Separate server and key fields"),
-          receiver == null
-              ? t("수신을 시작하면 서버 주소와 키가 여기에 표시됩니다.", "Start the receiver to see both fields.")
-              : "rtmp://" + address.getHostAddress() + ":1935/live\n" + key);
+      line(c, t("주소와 키를 따로 입력할 때", "Separate server and key fields"), connectionFields());
       line(
           c,
           t("권장 송신 설정", "Sender settings"),
@@ -1028,11 +1063,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   @Override
   public void onBackPressed() {
-    if (receiver != null) stop("idle");
-    else if (tab != 0) {
+    if (!playing && tab != 0) {
       tab = 0;
       home();
-    } else super.onBackPressed();
+    } else if (receiver != null) stop("idle");
+    else super.onBackPressed();
   }
 
   @Override
