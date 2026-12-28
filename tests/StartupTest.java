@@ -36,7 +36,7 @@ public final class StartupTest {
       return replies;
     }
 
-    private byte[] message(int type, byte[] data) throws IOException {
+    final byte[] message(int type, byte[] data) throws IOException {
       ByteArrayOutputStream out = new ByteArrayOutputStream();
       DataOutputStream d = new DataOutputStream(out);
       d.writeInt(3 << 24);
@@ -148,7 +148,90 @@ public final class StartupTest {
     if (replies.available() != 0) throw new AssertionError("Extra acknowledgement");
   }
 
+  // A video-only publisher pauses with a partially transmitted second frame. No audio
+  // or new video packet is available to trigger the decoder's normal output check.
+  private static final class PausedPublisher extends Publisher {
+    final boolean stalled;
+    int packets, rendered, polls;
+    long idleStart;
+
+    PausedPublisher(boolean stalled) {
+      super(true);
+      this.stalled = stalled;
+    }
+
+    @Override
+    public void packet(boolean video, byte[] data, long ms) {
+      if (!video || data.length != 6 || data[5] != packets + 1)
+        throw new AssertionError("Frame corrupted across partial read");
+      packets++;
+    }
+
+    @Override
+    public boolean hasPendingVideo() {
+      return rendered < packets;
+    }
+
+    @Override
+    public void drainVideo() {
+      if (++polls > 1000) throw new AssertionError("Read deadline lost");
+      if (!stalled && polls % 3 == 0) {
+        started = true;
+        rendered++;
+      }
+    }
+
+    @Override
+    public InputStream getInputStream() {
+      return new FilterInputStream(super.getInputStream()) {
+        boolean partial;
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+          if (packets == 0) return super.read(b, off, len);
+          if (!partial) {
+            partial = true;
+            byte[] frame = message(9, new byte[] {39, 1, 0, 0, 0, 2});
+            System.arraycopy(frame, 0, b, off, frame.length - 1);
+            idleStart = now;
+            return frame.length - 1;
+          }
+          if (hasPendingVideo()) {
+            if (timeout <= 0 || timeout > 50) throw new AssertionError("Decoder not polled");
+            now += timeout * 1_000_000L;
+            throw new SocketTimeoutException();
+          }
+          if (now - idleStart + timeout * 1_000_000L != 15_000_000_000L)
+            throw new AssertionError("Idle deadline reset: " + timeout);
+          if (packets == 1) {
+            idleStart = now;
+            b[off] = 2;
+            return 1;
+          }
+          now += timeout * 1_000_000L;
+          throw new SocketTimeoutException();
+        }
+      };
+    }
+  }
+
+  private static void checkPausedVideo(boolean stalled) throws IOException {
+    PausedPublisher p = new PausedPublisher(stalled);
+    try {
+      new Rtmp(p, "test", p, () -> p.now).run();
+      throw new AssertionError("Missing timeout");
+    } catch (SocketTimeoutException idle) {
+      if (stalled || p.rendered != 2 || p.now - p.idleStart != 15_000_000_000L) throw idle;
+    } catch (IOException startup) {
+      if (!stalled || !"NO_VIDEO".equals(startup.getMessage()) || p.now != 15_000_000_000L)
+        throw startup;
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    checkPausedVideo(false);
+    checkPausedVideo(true);
+    System.out.println("PASS delayed video output, partial reads and idle deadlines");
     checkAcknowledgements(false);
     checkAcknowledgements(true);
     System.out.println("PASS requested and unrequested RTMP acknowledgements");

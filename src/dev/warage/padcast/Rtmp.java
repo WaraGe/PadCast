@@ -18,6 +18,12 @@ public final class Rtmp {
       return false;
     }
 
+    default boolean hasPendingVideo() {
+      return false;
+    }
+
+    default void drainVideo() {}
+
     void packet(boolean video, byte[] data, long millis) throws IOException;
   }
 
@@ -44,6 +50,8 @@ public final class Rtmp {
   private final LongSupplier clock;
   private long deadline;
   private boolean starting = true;
+  private boolean finishing;
+  private int readTimeout;
 
   public Rtmp(Socket s, String key, Sink sink) throws IOException {
     this(s, key, sink, System::nanoTime);
@@ -60,20 +68,44 @@ public final class Rtmp {
         new FilterInputStream(s.getInputStream()) {
           @Override
           public int read(byte[] b, int off, int len) throws IOException {
-            if (!starting) return super.read(b, off, len);
-            long remaining = remainingNanos();
-            int ms = (int) ((remaining + 999_999L) / 1_000_000L);
-            socket.setSoTimeout(accepted ? ms : Math.min(6500, ms));
-            try {
+            if (finishing) return super.read(b, off, len);
+            if (!starting && !sink.hasPendingVideo()) {
+              setReadTimeout(15000);
               return super.read(b, off, len);
-            } catch (SocketTimeoutException timeout) {
-              if (accepted) throw new IOException("NO_VIDEO", timeout);
-              throw timeout;
+            }
+            // Retry the same read, including mid-chunk, without resetting the idle deadline.
+            long idleEnd = clock.getAsLong() + 15_000_000_000L;
+            while (true) {
+              long remaining = starting ? remainingNanos() : idleEnd - clock.getAsLong();
+              if (remaining <= 0) throw new SocketTimeoutException("RTMP idle");
+              int ms = (int) ((remaining + 999_999L) / 1_000_000L);
+              boolean poll = accepted && sink.hasPendingVideo();
+              if (!accepted) ms = Math.min(ms, 6500);
+              // At normal frame rates the next packet usually arrives before this wake-up.
+              setReadTimeout(poll ? Math.min(ms, 50) : ms);
+              try {
+                return super.read(b, off, len);
+              } catch (SocketTimeoutException timeout) {
+                if (poll) pollVideo();
+                else if (starting && accepted) throw new IOException("NO_VIDEO", timeout);
+                else throw timeout;
+              }
             }
           }
         };
     in = new DataInputStream(new BufferedInputStream(timed, 65536));
     out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream()));
+  }
+
+  private void setReadTimeout(int ms) throws IOException {
+    if (ms == readTimeout) return;
+    socket.setSoTimeout(ms);
+    readTimeout = ms;
+  }
+
+  private void pollVideo() {
+    sink.drainVideo();
+    if (starting && !sink.waitingForVideo()) starting = false;
   }
 
   private long remainingNanos() throws IOException {
@@ -223,10 +255,10 @@ public final class Rtmp {
         sink.published();
         starting = sink.waitingForVideo();
         deadline = clock.getAsLong() + 15_000_000_000L;
-        socket.setSoTimeout(15000);
+        setReadTimeout(15000);
         break;
       case "FCUnpublish":
-        starting = false;
+        finishing = true;
         finishPublisher();
         throw new EOFException();
       case "deleteStream":
@@ -257,6 +289,7 @@ public final class Rtmp {
   }
 
   private void dispatch(Chunk c) throws IOException {
+    if (accepted && c.type != 8 && c.type != 9 && sink.hasPendingVideo()) pollVideo();
     DataInputStream d = new DataInputStream(new ByteArrayInputStream(c.data));
     switch (c.type) {
       case 1:
@@ -288,7 +321,7 @@ public final class Rtmp {
           sink.packet(c.type == 9, c.data, c.clock);
           if (starting && !sink.waitingForVideo()) {
             starting = false;
-            socket.setSoTimeout(15000);
+            setReadTimeout(15000);
           }
         }
         break;

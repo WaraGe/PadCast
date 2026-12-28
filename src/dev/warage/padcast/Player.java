@@ -29,6 +29,8 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   volatile boolean muted;
   private long last, bytes;
   private int frames;
+  private int pendingFrames;
+  private long lastVideoInput;
 
   Player(Surface surface, Events listener, boolean mute) {
     display = surface;
@@ -42,6 +44,15 @@ final class Player implements Rtmp.Sink, AutoCloseable {
 
   public boolean waitingForVideo() {
     return !started;
+  }
+
+  public boolean hasPendingVideo() {
+    // A codec can retain a reference frame until more input arrives. Do not poll it forever.
+    return pendingFrames > 0 && (!started || System.nanoTime() - lastVideoInput < 500_000_000L);
+  }
+
+  public void drainVideo() {
+    if (video != null) drain(video, true);
   }
 
   private static void release(MediaCodec codec) {
@@ -71,6 +82,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   public void close() {
     release(video);
     video = null;
+    pendingFrames = 0;
     stopSound();
   }
 
@@ -78,6 +90,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     avc = next;
     release(video);
     video = null;
+    pendingFrames = 0;
     waitKey = true;
     MediaFormat f = MediaFormat.createVideoFormat("video/avc", avc.width, avc.height);
     f.setByteBuffer("csd-0", ByteBuffer.wrap(avc.sps));
@@ -91,7 +104,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
 
   public void packet(boolean picture, byte[] b, long ms) throws IOException {
     bytes += b.length;
-    if (!picture && video != null) drain(video, true);
+    drainVideo();
     if (picture) {
       if (b.length < 5 || (b[0] & 15) != 7 || (b[0] & 128) != 0) throw new IOException("AVC");
       if (b[1] == 0) {
@@ -149,7 +162,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
 
   private boolean feed(MediaCodec codec, byte[] data, int skip, long pts, boolean picture)
       throws IOException {
-    drain(codec, picture);
+    if (!picture) drain(codec, false);
     int slot = codec.dequeueInputBuffer(18000);
     if (slot < 0) return false;
     ByteBuffer dst = codec.getInputBuffer(slot);
@@ -157,6 +170,10 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     dst.clear();
     dst.put(data, skip, data.length - skip);
     codec.queueInputBuffer(slot, 0, data.length - skip, pts, 0);
+    if (picture) {
+      pendingFrames++;
+      lastVideoInput = System.nanoTime();
+    }
     drain(codec, picture);
     return true;
   }
@@ -223,6 +240,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
       if (slot < 0) return;
       if (picture) {
         codec.releaseOutputBuffer(slot, true);
+        if (pendingFrames > 0) pendingFrames--;
         frames++;
         if (!started) {
           started = true;
