@@ -38,7 +38,9 @@ public final class Rtmp {
   private final String key;
   private boolean accepted, connected;
   private int unit = 128, reserved;
-  private long received, acknowledged, window = 2500000;
+  // Our outgoing window does not request acknowledgements on the publisher's behalf.
+  // Unread replies at shutdown can make a sender reset TCP before its last frame arrives.
+  private long received, acknowledged, window;
   private final LongSupplier clock;
   private long deadline;
   private boolean starting = true;
@@ -352,7 +354,7 @@ public final class Rtmp {
       }
       // Leave room for another chunk and its largest header before the peer has to pause.
       long ackAt = Math.max(window / 2, window - unit - 18L);
-      if (received - acknowledged >= ackAt) {
+      if (window != 0 && received - acknowledged >= ackAt) {
         control(3, received, 0);
         acknowledged = received;
       }

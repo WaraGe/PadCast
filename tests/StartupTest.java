@@ -105,7 +105,53 @@ public final class StartupTest {
     }
   }
 
+  private static void checkAcknowledgements(boolean requestWindow) throws IOException {
+    ByteArrayOutputStream wire = new ByteArrayOutputStream();
+    Publisher p = new Publisher(true) {
+      public InputStream getInputStream() {
+        return new ByteArrayInputStream(wire.toByteArray());
+      }
+
+      public void published() {
+        replies.reset();
+      }
+    };
+    byte[] handshake = new byte[3073];
+    handshake[0] = 3;
+    wire.write(handshake);
+    wire.write(p.command("connect"));
+    wire.write(p.command("publish"));
+    wire.write(p.message(1, new byte[] {0, 1, 0, 0}));
+    if (requestWindow) wire.write(p.message(5, new byte[] {0, 2, 0, 0}));
+    int expected = wire.size();
+    byte[] video = p.message(9, new byte[65536]);
+    int count = requestWindow ? 2 : 40;
+    for (int i = 0; i < count; i++) wire.write(video);
+    wire.write(p.command("deleteStream"));
+    try {
+      new Rtmp(p, "test", p, () -> p.now).run();
+      throw new AssertionError("Session did not terminate");
+    } catch (EOFException done) {
+      if (!p.started) throw done;
+    }
+    if (!requestWindow) {
+      if (p.replies.size() != 0) throw new AssertionError("Unrequested acknowledgement");
+      return;
+    }
+    DataInputStream replies = new DataInputStream(new ByteArrayInputStream(p.replies.toByteArray()));
+    for (int i = 0; i < count; i++) {
+      expected += video.length;
+      if (replies.readInt() != 2 << 24 || replies.readInt() != (4 << 8 | 3)
+          || replies.readInt() != 0 || replies.readInt() != expected)
+        throw new AssertionError("Incorrect acknowledgement");
+    }
+    if (replies.available() != 0) throw new AssertionError("Extra acknowledgement");
+  }
+
   public static void main(String[] args) throws Exception {
+    checkAcknowledgements(false);
+    checkAcknowledgements(true);
+    System.out.println("PASS requested and unrequested RTMP acknowledgements");
     for (boolean video : new boolean[] {false, true}) {
       Publisher p = new Publisher(video);
       try {
