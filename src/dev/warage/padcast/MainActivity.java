@@ -510,7 +510,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 "태블릿에서 수신 앱을 열고 아이폰 제어센터에서 연결하세요.",
                 "Open the tablet receiver, then connect from Control Center.")
             : t(
-                "태블릿에 AirPlay Receiver를 설치하세요. 아이폰에는 앱이 필요 없어요.",
+                "태블릿에 AirPlay Receiver를 설치하세요.\n아이폰에는 앱이 필요 없어요.",
                 "Install AirPlay Receiver on this tablet. No app is needed on your iPhone."));
     left.addView(
         button(
@@ -532,7 +532,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         2,
         t("화면 미러링 선택", "Select Screen Mirroring"),
         t(
-            "아이폰 제어센터에서 화면 미러링을 누르고 수신 앱의 이름을 선택하세요.",
+            "아이폰 제어센터에서 ‘화면 미러링’을 누르세요.\n수신 앱에 표시된 이름을 선택하세요.",
             "In iPhone Control Center, tap Screen Mirroring and choose the receiver name."));
     step(
         right,
@@ -549,7 +549,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
           left,
           state.equals("idle") ? t("RTMP 화면 수신", "Receive an RTMP stream") : status(),
           t(
-              "아이폰의 화면 송신 앱과 태블릿을 같은 Wi-Fi에 연결하세요.",
+              "아이폰과 태블릿을 같은 Wi-Fi에 연결하세요.",
               "Connect both devices to the same Wi-Fi. Use a screen sender on your iPhone."));
       java.util.List<InetAddress> ips = addresses();
       displayedAddresses = ips;
@@ -608,7 +608,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         2,
         t("주소 입력", "Enter the URL"),
         t(
-            "키까지 포함한 주소를 입력하고 H.264 영상과 AAC 오디오를 선택하세요.",
+            "키를 포함한 전체 주소를 입력하세요.\n영상은 H.264, 소리는 AAC로 설정하세요.",
             "Include all eight key digits. Select H.264 video and AAC audio."));
     step(
         right,
@@ -647,8 +647,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     LinearLayout body = box(false);
     screen.addView(
         body, new FrameLayout.LayoutParams(width > 980 ? dp(960) : -1, -1, Gravity.CENTER));
-    pad(body, wide ? 24 : 16, 16);
+    pad(body, wide ? 16 : 8, 16);
     LinearLayout bar = box(true);
+    pad(bar, 8, 0);
     bar.addView(logo(40));
     gap(bar, 16);
     String heading = tab == 0 ? "PadCast" : tab == 1 ? t("사용법", "Guide") : t("설정", "Settings");
@@ -668,7 +669,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout content = box(false);
     content.setClipChildren(false);
-    content.setPadding(0, dp(8), 0, dp(8));
+    pad(content, 8, 8);
+    content.setClipToPadding(false);
+    scroll.setClipChildren(false);
     scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
     if (tab == 0) {
       if (receiver == null) {
@@ -823,6 +826,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
               });
     }
     navigation.attach(body, tab, 440);
+    ((LinearLayout.LayoutParams) navigation.getLayoutParams()).setMargins(dp(8), 0, dp(8), 0);
   }
 
   private void styleDialog(AlertDialog dialog) {
