@@ -39,8 +39,10 @@ final class GlassTabs extends LinearLayout {
     setBaselineAligned(false);
     setBackground(Glass.panel(context, 60));
     setWillNotDraw(false);
-    setElevation(icons ? dp(9) : dp(3));
-    int inset = dp(5);
+    setElevation(dp(6));
+    setOutlineAmbientShadowColor(0xff91a5c4);
+    setOutlineSpotShadowColor(0xff91a5c4);
+    int inset = dp(8);
     setPadding(inset, inset, inset, inset);
     int[] marks = {R.drawable.glass_cast, R.drawable.glass_guide, R.drawable.glass_settings};
     for (int i = 0; i < labels.length; i++) {
@@ -49,7 +51,7 @@ final class GlassTabs extends LinearLayout {
       items[i] = item;
       item.setText(labels[i]);
       item.setGravity(Gravity.CENTER);
-      item.setMinHeight(dp(icons ? 60 : 48));
+      item.setMinHeight(dp(icons ? 56 : 48));
       item.setPadding(dp(3), dp(4), dp(3), dp(4));
       item.setTextSize(icons ? 12 : 15);
       item.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -95,7 +97,7 @@ final class GlassTabs extends LinearLayout {
   private void colors() {
     for (int i = 0; i < items.length; i++) {
       TextView item = items[i];
-      int tint = i == selected ? 0xffa3fff1 : 0xffcfdaee;
+      int tint = i == selected ? 0xff213e77 : 0xff566681;
       item.setTextColor(tint);
       item.setSelected(i == selected);
       Drawable icon = item.getCompoundDrawables()[1];
@@ -224,7 +226,7 @@ final class GlassTabs extends LinearLayout {
             0,
             0,
             h,
-            new int[] {0x9689ece8, 0x493ec0be, 0x584d94b1},
+            new int[] {0xffffffff, 0xffeff5ff, 0xffd4e4ff},
             null,
             Shader.TileMode.CLAMP);
     rim =
@@ -233,7 +235,7 @@ final class GlassTabs extends LinearLayout {
             0,
             0,
             h,
-            new int[] {0xeeefffff, 0x404ff4ec, 0x9c9cfff5},
+            new int[] {0xffffffff, 0x607692cb, 0x997992cb},
             null,
             Shader.TileMode.CLAMP);
   }
@@ -258,7 +260,7 @@ final class GlassTabs extends LinearLayout {
       clip.addRoundRect(lens, r, r, Path.Direction.CW);
       c.save();
       c.clipPath(clip);
-      reflection.setColor(0xffdbfff9);
+      reflection.setColor(0xff7aadee);
       reflection.setAlpha((int) (62 * (1 - progress)));
       c.drawCircle(lens.centerX(), lens.centerY(), progress * w * .6f, reflection);
       c.restore();

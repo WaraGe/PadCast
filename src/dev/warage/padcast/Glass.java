@@ -2,79 +2,47 @@ package dev.warage.padcast;
 
 import android.content.Context;
 import android.graphics.*;
-import android.graphics.drawable.*;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 
-/** Layered translucent surfaces. No screenshots of the video or per-frame blur passes. */
+/** Shared geometry for nested surfaces and the two floating controls. */
 final class Glass {
+  static final int OUTER = 28, PAD = 16, INNER = OUTER - PAD;
+
   private Glass() {}
 
-  static GradientDrawable surface(Context context, int radius, boolean accent) {
+  private static GradientDrawable gradient(Context context, int radius, int stroke, int... colors) {
     float d = context.getResources().getDisplayMetrics().density;
-    GradientDrawable g =
-        new GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            accent
-                ? new int[] {0xffb7fff3, 0xff69e1d5, 0xff7bc7ee}
-                : new int[] {0x383f6787, 0x202e446f, 0x33554487});
+    GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
     g.setCornerRadius(radius * d);
-    g.setStroke(Math.max(1, Math.round(d)), accent ? 0xbfffffff : 0x38c2e6ff);
+    if (stroke != 0) g.setStroke(Math.max(1, Math.round(d)), stroke);
     return g;
+  }
+
+  static GradientDrawable surface(Context context, int radius, boolean accent) {
+    return accent
+        ? gradient(context, radius, 0, 0xff96f4db, 0xff78e9d2)
+        : gradient(context, radius, 0x24506a98, 0xfff7f9fc, 0xffedf2f9);
   }
 
   static GradientDrawable panel(Context context, int radius) {
-    GradientDrawable g = surface(context, radius, false);
-    g.setColors(new int[] {0xef293c55, 0xf019243b, 0xef24233f});
-    return g;
+    return gradient(context, radius, 0xe6ffffff, 0xfaffffff, 0xf2e9f0fc);
+  }
+
+  static void card(View view, boolean feature) {
+    Context c = view.getContext();
+    view.setBackground(
+        feature
+            ? gradient(c, OUTER, 0, 0xff344d89, 0xff253e73, 0xff203665)
+            : gradient(c, OUTER, 0, 0xffffffff, 0xfffcfdff));
+    view.setElevation(6 * c.getResources().getDisplayMetrics().density);
+    view.setOutlineAmbientShadowColor(0xff96a6c3);
+    view.setOutlineSpotShadowColor(0xff93a5c4);
   }
 
   static void toggle(View view) {
-    view.setBackground(surface(view.getContext(), 20, false));
-    int x = Math.round(16 * view.getResources().getDisplayMetrics().density);
+    view.setBackground(surface(view.getContext(), INNER, false));
+    int x = Math.round(PAD * view.getResources().getDisplayMetrics().density);
     view.setPadding(x, x / 2, x, x / 2);
-  }
-
-  static final class Sky extends Drawable {
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private Shader top, bottom;
-
-    @Override
-    protected void onBoundsChange(Rect b) {
-      float w = b.width(), h = b.height();
-      if (w <= 0 || h <= 0) return;
-      float radius = Math.max(w, h) * .73f;
-      top =
-          new RadialGradient(
-              w * .03f, h * .05f, radius, 0x663090a4, 0x00205d85, Shader.TileMode.CLAMP);
-      bottom =
-          new RadialGradient(
-              w * .93f, h * .94f, radius, 0x665948b4, 0x00232455, Shader.TileMode.CLAMP);
-    }
-
-    @Override
-    public void draw(Canvas c) {
-      c.drawColor(0xff080f20);
-      paint.setShader(top);
-      c.drawRect(getBounds(), paint);
-      paint.setShader(bottom);
-      c.drawRect(getBounds(), paint);
-    }
-
-    @Override
-    public void setAlpha(int alpha) {
-      paint.setAlpha(alpha);
-      invalidateSelf();
-    }
-
-    @Override
-    public void setColorFilter(ColorFilter f) {
-      paint.setColorFilter(f);
-      invalidateSelf();
-    }
-
-    @Override
-    public int getOpacity() {
-      return PixelFormat.OPAQUE;
-    }
   }
 }

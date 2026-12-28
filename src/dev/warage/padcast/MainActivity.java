@@ -18,10 +18,10 @@ import java.util.*;
 
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
   private static final int BG = 0xff090d1b,
-      WHITE = 0xfff2f6ff,
-      SOFT = 0xffabbad4,
-      MINT = 0xff65e6cf,
-      VIOLET = 0xffbaa6ff;
+      INK = 0xff1a2a45,
+      LIGHT = 0xffe2ebff,
+      SOFT = 0xff536682,
+      ACCENT = 0xff30538b;
   private FrameLayout root, stage, screen;
   private GlassTabs navigation, connectionModes;
   private SurfaceView surface;
@@ -141,8 +141,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   private LinearLayout card() {
     LinearLayout v = box(false);
-    v.setBackground(Glass.surface(this, 26, false));
-    pad(v, 20, 20);
+    Glass.card(v, false);
+    pad(v, Glass.PAD, Glass.PAD);
     return v;
   }
 
@@ -163,14 +163,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private TextView button(String label, boolean primary, View.OnClickListener listener) {
-    TextView v = text(label, 15, primary ? BG : WHITE, true);
+    TextView v = text(label, 15, primary ? BG : INK, true);
     v.setGravity(Gravity.CENTER);
-    v.setMinHeight(dp(50));
-    pad(v, 12, 11);
+    v.setMinHeight(dp(48));
+    pad(v, 16, 8);
     v.setBackground(
         new RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x406887ff),
-            Glass.surface(this, 32, primary),
+            Glass.surface(this, Glass.INNER, primary),
             null));
     v.setOnClickListener(listener);
     v.setFocusable(true);
@@ -182,10 +182,60 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private void line(LinearLayout v, String label, String message) {
-    v.addView(text(label, 17, WHITE, true));
-    gap(v, 7);
-    v.addView(text(message, 14, SOFT, false));
-    gap(v, 19);
+    if (v.getChildCount() > 0) gap(v, 24);
+    TextView title = text(label, 16, INK, true);
+    v.addView(title);
+    TextView description = text(message, 14, SOFT, false);
+    if (tab == 1) {
+      boolean initial = v.getChildCount() == 1;
+      description.setVisibility(initial ? View.VISIBLE : View.GONE);
+      title.setGravity(Gravity.CENTER_VERTICAL);
+      title.setMinHeight(dp(48));
+      title.setCompoundDrawablePadding(dp(8));
+      title.setCompoundDrawablesWithIntrinsicBounds(
+          0, 0, initial ? R.drawable.collapse : R.drawable.expand, 0);
+      title.setFocusable(true);
+      title.setContentDescription(
+          label + t(initial ? ", 접기" : ", 펼치기", initial ? ", collapse" : ", expand"));
+      title.setOnClickListener(
+          view -> {
+            boolean show = description.getVisibility() != View.VISIBLE;
+            description.setVisibility(show ? View.VISIBLE : View.GONE);
+            title.setCompoundDrawablesWithIntrinsicBounds(
+                0, 0, show ? R.drawable.collapse : R.drawable.expand, 0);
+            title.setContentDescription(
+                label + t(show ? ", 접기" : ", 펼치기", show ? ", collapse" : ", expand"));
+          });
+      if (receiver != null && message.startsWith("rtmp://")) description.setTextIsSelectable(true);
+    }
+    description.setPadding(0, dp(8), 0, 0);
+    v.addView(description);
+  }
+
+  private void step(LinearLayout card, int number, String title, String detail) {
+    gap(card, 24);
+    LinearLayout row = box(true);
+    row.setGravity(Gravity.TOP);
+    TextView count = text(Integer.toString(number), 14, ACCENT, true);
+    count.setGravity(Gravity.CENTER);
+    count.setBackground(shape(0xffeaf1ff, 12, 0));
+    row.addView(count, lp(dp(32), dp(32)));
+    gap(row, 16);
+    LinearLayout copy = box(false);
+    copy.addView(text(title, 16, INK, true));
+    gap(copy, 8);
+    copy.addView(text(detail, 14, SOFT, false));
+    fill(row, copy);
+    card.addView(row);
+  }
+
+  private void feature(LinearLayout panel, String title, String detail) {
+    panel.addView(new MirrorArt(this), lp(-1, dp(112)));
+    gap(panel, 16);
+    panel.addView(text(title, 24, Color.WHITE, true));
+    gap(panel, 8);
+    panel.addView(text(detail, 15, LIGHT, false));
+    gap(panel, 24);
   }
 
   private ImageView logo(int size) {
@@ -452,85 +502,173 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private void airCards(LinearLayout left, LinearLayout right) {
-    left.addView(text("iPhone  /  AirPlay", 12, MINT, true));
-    gap(left, 12);
-    left.addView(text(t("제어센터에서 연결", "Connect from Control Center"), 24, WHITE, true));
-    gap(left, 12);
-    left.addView(
-        text(
-            t(
-                "아이폰에는 앱이 필요 없어요. 태블릿에서는 별도 앱인 AirPlay Receiver가 화면과 소리를 재생합니다.",
-                "No iPhone app needed. A separate app, AirPlay Receiver, plays video and audio on"
-                    + " your tablet."),
-            16,
-            SOFT,
-            false));
-    gap(left, 20);
+    feature(
+        left,
+        t("아이폰 화면 미러링", "Mirror your iPhone"),
+        installed
+            ? t(
+                "태블릿에서 수신 앱을 열고 아이폰 제어센터에서 연결하세요.",
+                "Open the tablet receiver, then connect from Control Center.")
+            : t(
+                "태블릿에 AirPlay Receiver를 설치하세요. 아이폰에는 앱이 필요 없어요.",
+                "Install AirPlay Receiver on this tablet. No app is needed on your iPhone."));
     left.addView(
         button(
             installed
                 ? t("수신 앱 열기", "Open receiver")
-                : t("수신 앱 다운로드 페이지", "Get receiver on GitHub"),
+                : t("GitHub에서 수신 앱 받기", "Get receiver on GitHub"),
             true,
             v -> openAir()));
-    gap(left, 12);
-    left.addView(text("jqssun  /  android-airplay-server", 13, VIOLET, false));
-    line(
+    right.addView(text(t("연결 순서", "How to connect"), 20, INK, true));
+    step(
         right,
-        t("01   태블릿 준비", "01   Prepare the tablet"),
+        1,
+        t("태블릿 준비", "Prepare the tablet"),
         t(
-            "두 기기를 같은 Wi-Fi에 연결하세요. 태블릿에 수신 앱을 설치하고 실행한 뒤 수신을 켜세요.",
-            "Join the same Wi-Fi. Install and open the receiver on the tablet and start"
-                + " reception."));
-    line(
+            "두 기기를 같은 Wi-Fi에 연결하고 수신 앱을 켜세요.",
+            "Join the same Wi-Fi on both devices and start the receiver."));
+    step(
         right,
-        t("02   화면 미러링", "02   Screen Mirroring"),
+        2,
+        t("화면 미러링 선택", "Select Screen Mirroring"),
         t(
-            "아이폰 제어센터에서 ‘화면 미러링’을 누르고 수신 앱에 표시된 이름을 선택하세요.",
-            "In iPhone Control Center, tap Screen Mirroring and choose the name shown in the"
-                + " receiver app."));
-    line(
+            "아이폰 제어센터에서 화면 미러링을 누르고 수신 앱의 이름을 선택하세요.",
+            "In iPhone Control Center, tap Screen Mirroring and choose the receiver name."));
+    step(
         right,
-        t("03   연결 종료", "03   Disconnect"),
+        3,
+        t("미러링 중단", "Stop mirroring"),
         t(
-            "아이폰에서 ‘미러링 중단’을 누르세요. 수신 대기는 태블릿의 수신 앱에서 끌 수 있어요.",
-            "Tap Stop Mirroring on iPhone. Stop listening in the tablet receiver app."));
+            "아이폰에서 미러링을 중단한 뒤 태블릿의 수신 앱도 꺼 주세요.",
+            "Stop mirroring on your iPhone, then turn off the receiver on the tablet."));
+  }
+
+  private void rtmpCards(LinearLayout left, LinearLayout right) {
+    if (receiver == null) {
+      feature(
+          left,
+          state.equals("idle") ? t("RTMP 화면 수신", "Receive an RTMP stream") : status(),
+          t(
+              "아이폰의 화면 송신 앱과 태블릿을 같은 Wi-Fi에 연결하세요.",
+              "Connect both devices to the same Wi-Fi. Use a screen sender on your iPhone."));
+      java.util.List<InetAddress> ips = addresses();
+      displayedAddresses = ips;
+      if (!ips.isEmpty()) {
+        TextView ip =
+            text("LAN    " + ips.get(selected % ips.size()).getHostAddress(), 14, LIGHT, true);
+        if (ips.size() > 1) {
+          ip.setText(ip.getText() + t("   ·   주소 변경", "   ·   Change address"));
+          ip.setGravity(Gravity.CENTER_VERTICAL);
+          ip.setMinHeight(dp(48));
+          ip.setFocusable(true);
+          ip.setOnClickListener(
+              v -> {
+                selected++;
+                home();
+              });
+        }
+        left.addView(ip);
+        gap(left, 16);
+      }
+      left.addView(button(t("수신 시작", "Start receiver"), true, v -> start()));
+    } else {
+      left.addView(text(status(), 22, Color.WHITE, true));
+      gap(left, 24);
+      left.addView(text(t("스트림 키", "Stream key"), 14, LIGHT, true));
+      gap(left, 8);
+      TextView digits = text(key.substring(0, 4) + " " + key.substring(4), 32, Color.WHITE, true);
+      digits.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+      digits.setSingleLine();
+      digits.setAutoSizeTextTypeUniformWithConfiguration(
+          14, 32, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+      left.addView(digits);
+      gap(left, 8);
+      TextView u = text(url(), 14, LIGHT, false);
+      u.setTextIsSelectable(true);
+      left.addView(u);
+      gap(left, 24);
+      LinearLayout actions = box(true);
+      fill(actions, button(t("주소 복사", "Copy URL"), true, v -> copy(url())));
+      gap(actions, 8);
+      fill(actions, button(t("QR 보기", "Show QR"), false, v -> qr()));
+      left.addView(actions);
+      gap(left, 8);
+      left.addView(button(t("수신 종료", "Stop receiver"), false, v -> stop("idle")));
+    }
+    right.addView(text(t("아이폰에서 보내기", "Send from iPhone"), 20, INK, true));
+    step(
+        right,
+        1,
+        t("송신 앱 열기", "Open a sender"),
+        t(
+            "Larix Screencaster 같은 RTMP 앱에서 새 연결을 만드세요.",
+            "Create a connection in an RTMP app such as Larix Screencaster."));
+    step(
+        right,
+        2,
+        t("주소 입력", "Enter the URL"),
+        t(
+            "키까지 포함한 주소를 입력하고 H.264 영상과 AAC 오디오를 선택하세요.",
+            "Include all eight key digits. Select H.264 video and AAC audio."));
+    step(
+        right,
+        3,
+        t("방송 시작", "Start broadcasting"),
+        t(
+            "아이폰에서 화면 방송을 승인하면 재생이 시작됩니다.",
+            "Approve the screen broadcast on your iPhone to begin playback."));
+    gap(right, 24);
+    right.addView(
+        text(
+            t(
+                "RTMP는 암호화되지 않습니다. 신뢰하는 Wi-Fi에서만 사용하세요.",
+                "RTMP is unencrypted. Use trusted Wi-Fi only."),
+            13,
+            SOFT,
+            false));
   }
 
   private void home() {
     if (playing) return;
     if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null)
       getWindow().getInsetsController().show(WindowInsets.Type.systemBars());
-    else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+    else
+      getWindow()
+          .getDecorView()
+          .setSystemUiVisibility(
+              View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     screen.removeAllViews();
     screen.setVisibility(View.VISIBLE);
     screen.setClickable(true);
-    screen.setBackground(new Glass.Sky());
+    root.setBackgroundColor(0xfff1f5fb);
+    screen.setBackgroundColor(0xfff1f5fb);
     int width = getResources().getConfiguration().screenWidthDp;
     boolean wide = width >= 720;
     LinearLayout body = box(false);
     screen.addView(
         body, new FrameLayout.LayoutParams(width > 980 ? dp(960) : -1, -1, Gravity.CENTER));
-    pad(body, wide ? 28 : 16, 12);
+    pad(body, wide ? 24 : 16, 16);
     LinearLayout bar = box(true);
-    bar.addView(logo(44));
-    gap(bar, 12);
-    fill(bar, text("PadCast", 24, WHITE, true));
-    TextView badge =
-        text(
-            air ? "AirPlay" : receiver != null ? "●  ON" : "●  OFF",
-            12,
-            receiver != null ? MINT : SOFT,
-            true);
-    pad(badge, 13, 8);
-    badge.setBackground(Glass.surface(this, 18, false));
-    bar.addView(badge);
+    bar.addView(logo(40));
+    gap(bar, 16);
+    String heading = tab == 0 ? "PadCast" : tab == 1 ? t("사용법", "Guide") : t("설정", "Settings");
+    fill(bar, text(heading, 24, INK, true));
+    if (tab == 1 || receiver != null) {
+      TextView badge =
+          text(
+              air ? "AirPlay" : receiver == null ? "RTMP" : t("수신 중", "RTMP on"), 13, ACCENT, true);
+      pad(badge, 16, 8);
+      badge.setBackground(shape(0xffdee8fa, 16, 0));
+      bar.addView(badge);
+    }
     body.addView(bar);
-    gap(body, 14);
+    gap(body, 8);
     ScrollView scroll = new ScrollView(this);
     scroll.setVerticalScrollBarEnabled(false);
     body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout content = box(false);
+    content.setClipChildren(false);
+    content.setPadding(0, dp(8), 0, dp(8));
     scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
     if (tab == 0) {
       if (receiver == null) {
@@ -539,105 +677,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
               new GlassTabs(
                   this, new String[] {"AirPlay", "RTMP"}, air ? 0 : 1, false, i -> mode(i == 0));
         connectionModes.attach(content, air ? 0 : 1, 420);
-        gap(content, 14);
+        gap(content, 24);
       }
       LinearLayout layout = box(wide);
       layout.setGravity(Gravity.TOP);
+      layout.setClipChildren(false);
       content.addView(layout);
       LinearLayout left = card(), right = card();
+      Glass.card(left, true);
       if (wide) {
         fill(layout, left);
-        gap(layout, 16);
+        gap(layout, 24);
         fill(layout, right);
       } else {
         layout.addView(left);
-        gap(layout, 14);
+        gap(layout, 24);
         layout.addView(right);
       }
       if (air) airCards(left, right);
-      else {
-        left.addView(text("SCREEN  /  RTMP", 12, MINT, true));
-        gap(left, 12);
-        left.addView(text(status(), 24, WHITE, true));
-        gap(left, 12);
-        if (receiver == null) {
-          left.addView(
-              text(
-                  t(
-                      "아이폰 화면을 더 크게 보세요. 두 기기를 같은 Wi-Fi에 연결한 뒤 수신을 시작하세요.",
-                      "View your phone on a bigger screen. Connect both devices to the same"
-                          + " Wi-Fi."),
-                  16,
-                  SOFT,
-                  false));
-          gap(left, 20);
-          java.util.List<InetAddress> ips = addresses();
-          displayedAddresses = ips;
-          if (!ips.isEmpty()) {
-            TextView ip =
-                text(
-                    "LAN    "
-                        + ips.get(selected % ips.size()).getHostAddress()
-                        + (ips.size() > 1 ? "   ↻" : ""),
-                    15,
-                    VIOLET,
-                    true);
-            if (ips.size() > 1)
-              ip.setOnClickListener(
-                  v -> {
-                    selected++;
-                    home();
-                  });
-            left.addView(ip);
-            gap(left, 16);
-          }
-          left.addView(button(t("수신 시작", "Start receiver"), true, v -> start()));
-        } else {
-          left.addView(text(t("스트림 키", "STREAM KEY"), 12, SOFT, true));
-          gap(left, 6);
-          left.addView(text(key.substring(0, 4) + "  " + key.substring(4), 32, MINT, true));
-          gap(left, 10);
-          TextView u = text(url(), 15, WHITE, false);
-          u.setTextIsSelectable(true);
-          left.addView(u);
-          gap(left, 14);
-          LinearLayout actions = box(true);
-          fill(actions, button(t("주소 복사", "Copy URL"), false, v -> copy(url())));
-          gap(actions, 9);
-          fill(actions, button(t("QR 보기", "Show QR"), false, v -> qr()));
-          left.addView(actions);
-          gap(left, 10);
-          left.addView(button(t("수신 종료", "Stop receiver"), true, v -> stop("idle")));
-        }
-        right.addView(text(t("아이폰 연결", "Connect iPhone"), 20, WHITE, true));
-        gap(right, 18);
-        line(
-            right,
-            t("01   송신 앱 열기", "01   Open a sender"),
-            t(
-                "Larix Screencaster 등 RTMP 화면 송신 앱에서 새 연결을 만드세요.",
-                "Create a connection in an RTMP screen sender such as Larix Screencaster."));
-        line(
-            right,
-            t("02   주소 입력", "02   Enter the URL"),
-            t(
-                "표시된 주소를 끝의 숫자까지 입력하세요. 영상은 H.264, 소리는 AAC를 선택하세요.",
-                "Enter the complete URL, including the digits. Choose H.264 video and AAC audio."));
-        line(
-            right,
-            t("03   방송 시작", "03   Start broadcasting"),
-            t(
-                "아이폰에서 화면 방송을 승인하면 자동으로 재생됩니다.",
-                "Approve the screen broadcast on iPhone. Playback starts automatically."));
-        right.addView(
-            text(
-                t(
-                    "신뢰하는 Wi-Fi에서만 사용하세요. RTMP 전송은 암호화되지 않습니다.",
-                    "Use trusted Wi-Fi only. RTMP is unencrypted."),
-                13,
-                VIOLET,
-                true));
-      }
+      else rtmpCards(left, right);
     } else if (tab == 1 && air) {
       LinearLayout guide = card();
       content.addView(guide);
@@ -703,31 +761,38 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
           t(
               "화면 채우기는 가장자리를 자릅니다. 수신 중에는 화면이 켜져 있습니다.",
               "Fill crops the edges. The screen stays on during reception."));
+      gap(c, 16);
       Switch sw = new Switch(this);
       sw.setText(t("소리 끄기", "Mute audio"));
-      sw.setTextColor(WHITE);
+      sw.setTextColor(INK);
       sw.setChecked(muted);
-      sw.setMinHeight(dp(52));
+      sw.setMinHeight(dp(56));
       sw.setOnCheckedChangeListener((v, on) -> setMute(on));
       Glass.toggle(sw);
       c.addView(sw);
       gap(c, 8);
       Switch zoom = new Switch(this);
       zoom.setText(t("화면 채우기", "Fill screen"));
-      zoom.setTextColor(WHITE);
+      zoom.setTextColor(INK);
       zoom.setChecked(crop);
-      zoom.setMinHeight(dp(52));
+      zoom.setMinHeight(dp(56));
       zoom.setOnCheckedChangeListener((v, on) -> setCrop(on));
       Glass.toggle(zoom);
       c.addView(zoom);
-      gap(c, 18);
+      gap(content, 24);
+      c = card();
+      content.addView(c);
       line(
           c,
           t("빠른 실행", "Quick access"),
           t("빠른 설정의 편집 메뉴에서 PadCast 타일을 추가하세요.", "Edit Quick Settings and add the PadCast tile."));
-      if (Build.VERSION.SDK_INT >= 33)
+      if (Build.VERSION.SDK_INT >= 33) {
+        gap(c, 16);
         c.addView(button(t("빠른 설정에 추가", "Add to Quick Settings"), false, v -> requestTile()));
-      gap(c, 18);
+      }
+      gap(content, 24);
+      c = card();
+      content.addView(c);
       line(
           c,
           t("내 기기에서만", "Local playback"),
@@ -735,14 +800,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
               "PadCast는 방송을 저장하거나 외부 서버로 전달하지 않습니다. 키가 노출되면 수신을 껐다가 다시 시작하세요.",
               "PadCast does not record or relay the stream. Restart the receiver to change the"
                   + " key."));
-      c.addView(text("PadCast   0.2.0    /    WaraGe", 15, MINT, true));
-      gap(c, 10);
+      gap(c, 24);
+      c.addView(text("PadCast   0.2.0    /    WaraGe", 15, ACCENT, true));
+      gap(c, 8);
       c.addView(text("QR  ·  ZXing Core 3.5.3  ·  Apache 2.0", 13, SOFT, false));
-      gap(c, 10);
+      gap(c, 8);
       c.addView(button(t("오픈소스 라이선스", "Open source license"), false, v -> license()));
     }
-    gap(content, 12);
-    gap(body, 10);
+    gap(body, 8);
     if (navigation == null) {
       String[] labels =
           ko ? new String[] {"수신", "사용법", "설정"} : new String[] {"Cast", "Guide", "Settings"};
@@ -763,7 +828,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private void styleDialog(AlertDialog dialog) {
     Window window = dialog.getWindow();
     if (window != null)
-      window.setBackgroundDrawable(new InsetDrawable(Glass.panel(this, 28), dp(12)));
+      window.setBackgroundDrawable(new InsetDrawable(Glass.panel(this, Glass.OUTER), dp(16)));
   }
 
   private void license() {
@@ -891,6 +956,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     if (qrDialog != null) qrDialog.dismiss();
     screen.removeAllViews();
+    root.setBackgroundColor(Color.BLACK);
     screen.setBackgroundColor(Color.TRANSPARENT);
     screen.setClickable(false);
     if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) {
@@ -906,12 +972,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                   | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                   | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     LinearLayout overlay = box(false);
-    overlay.setBackground(Glass.panel(this, 28));
-    pad(overlay, 12, 10);
-    stats = text(detail.isEmpty() ? "LIVE   ·   PadCast" : detail, 13, MINT, true);
+    overlay.setBackground(Glass.panel(this, Glass.OUTER));
+    pad(overlay, 16, 16);
+    stats = text(detail.isEmpty() ? "LIVE   ·   PadCast" : detail, 13, ACCENT, true);
     stats.setGravity(Gravity.CENTER);
     overlay.addView(stats);
-    gap(overlay, 9);
+    gap(overlay, 8);
     LinearLayout bar = box(true);
     mute =
         button(
@@ -923,7 +989,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
               showControls();
             });
     fill(bar, mute);
-    gap(bar, 10);
+    gap(bar, 8);
     fill(bar, button(t("종료", "Stop"), true, v -> stop("idle")));
     overlay.addView(bar);
     gap(overlay, 8);
@@ -940,16 +1006,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }));
     if (getPackageManager()
         .hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-      gap(tools, 10);
+      gap(tools, 8);
       fill(tools, button(t("작은 창", "PiP"), false, v -> miniPlayer()));
     }
     overlay.addView(tools);
     FrameLayout.LayoutParams p =
         new FrameLayout.LayoutParams(
-            Math.min(dp(440), getResources().getDisplayMetrics().widthPixels - dp(24)),
+            Math.min(dp(440), getResources().getDisplayMetrics().widthPixels - dp(32)),
             -2,
             Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
-    p.bottomMargin = dp(18);
+    p.bottomMargin = dp(16);
     screen.addView(overlay, p);
     controls = overlay;
     showControls();
