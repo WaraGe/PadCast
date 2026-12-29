@@ -841,6 +841,45 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
   }
 
+  private void addHeading(LinearLayout bar) {
+    String heading = tab == 0 ? "PadCast" : tab == 1 ? t("사용법", "Guide") : t("설정", "Settings");
+    TextView title = text(heading, 24, INK, true);
+    title.setAccessibilityHeading(true);
+    if (tab != 1 && !sessions.active()) {
+      fill(bar, title);
+      return;
+    }
+
+    TextView badge =
+        text(air ? "AirPlay" : listening() ? t("수신 중", "RTMP on") : "RTMP", 13, ACCENT, true);
+    pad(badge, 16, 8);
+    badge.setBackground(shape(0xffdee8fa, 16, 0));
+
+    // Use the actual space left after the logo and insets, at the user's text size.
+    title.measure(0, 0);
+    badge.measure(0, 0);
+    int rowWidth = title.getMeasuredWidth() + dp(8) + badge.getMeasuredWidth();
+    LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1);
+    LinearLayout labels =
+        new LinearLayout(this) {
+          @Override
+          protected void onMeasure(int widthSpec, int heightSpec) {
+            boolean stack = MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED
+                && MeasureSpec.getSize(widthSpec) < rowWidth;
+            setOrientation(stack ? VERTICAL : HORIZONTAL);
+            titleParams.width = stack ? LayoutParams.MATCH_PARENT : 0;
+            titleParams.weight = stack ? 0 : 1;
+            titleParams.bottomMargin = stack ? dp(4) : 0;
+            super.onMeasure(widthSpec, heightSpec);
+          }
+        };
+    labels.setGravity(Gravity.CENTER_VERTICAL);
+    labels.setBaselineAligned(false);
+    labels.addView(title, titleParams);
+    labels.addView(badge, lp(-2, -2));
+    fill(bar, labels);
+  }
+
   private void home() {
     if (playing) return;
     updateNetworkChecks();
@@ -866,21 +905,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     LinearLayout body = homeViews.body, bar = homeViews.bar, content = homeViews.content;
     body.setOrientation(LinearLayout.VERTICAL);
     screen.addView(body, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+    bar.setBaselineAligned(false);
     bar.addView(logo(40));
     gap(bar, 16);
-    String heading = tab == 0 ? "PadCast" : tab == 1 ? t("사용법", "Guide") : t("설정", "Settings");
-    fill(bar, text(heading, 24, INK, true));
-    if (tab == 1 || sessions.active()) {
-      TextView badge =
-          text(
-              air ? "AirPlay" : listening() ? t("수신 중", "RTMP on") : "RTMP",
-              13,
-              ACCENT,
-              true);
-      pad(badge, 16, 8);
-      badge.setBackground(shape(0xffdee8fa, 16, 0));
-      bar.addView(badge);
-    }
+    addHeading(bar);
     ScrollView scroll = new ScrollView(this);
     scroll.setVerticalScrollBarEnabled(false);
     body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
