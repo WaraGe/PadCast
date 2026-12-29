@@ -10,7 +10,57 @@ public final class LanSelectionTest {
     if (!ok) throw new AssertionError(message);
   }
 
+  private static void checkNetworkUpdates() {
+    class Queue {
+      Runnable pending;
+      long delay;
+      int posts, checks;
+
+      void post(Runnable task, long ms) {
+        check(pending == null, "duplicate network check");
+        pending = task;
+        delay = ms;
+        posts++;
+      }
+
+      void remove(Runnable task) {
+        check(task == pending, "removed the wrong check");
+        pending = null;
+      }
+
+      void tick(long expected) {
+        check(pending != null && delay == expected, "missing or delayed network check");
+        Runnable task = pending;
+        pending = null;
+        task.run();
+      }
+    }
+    Queue queue = new Queue();
+    NetworkChecks monitor = new NetworkChecks(queue::post, queue::remove, () -> queue.checks++);
+    monitor.monitor(true, true);
+    for (int i = 0; i < 100; i++) monitor.changed();
+    check(queue.posts == 1, "callbacks postponed the original check");
+    queue.tick(800);
+    check(queue.checks == 1 && queue.pending == null, "polling despite available callback");
+
+    monitor.monitor(true, false);
+    for (int i = 0; i < 100; i++) {
+      monitor.monitor(true, false); // Redrawing the card must not postpone the fallback.
+      queue.tick(3000);
+    }
+    check(queue.checks == 101 && queue.posts == 102, "fallback stopped or moved");
+    monitor.changed(); // Starting reception should trigger an earlier check.
+    queue.tick(800);
+    monitor.monitor(false, false);
+    monitor.changed();
+    check(queue.pending == null, "background check");
+    monitor.monitor(true, false);
+    monitor.monitor(true, true);
+    check(queue.pending == null, "fallback retained after registration succeeded");
+  }
+
   public static void main(String[] args) throws Exception {
+    checkNetworkUpdates();
     InetAddress wifi = InetAddress.getByName("192.168.1.8");
     InetAddress wired = InetAddress.getByName("10.0.0.5");
     InetAddress other = InetAddress.getByName("172.16.0.3");

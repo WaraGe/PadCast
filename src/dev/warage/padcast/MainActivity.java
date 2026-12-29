@@ -34,22 +34,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private TextView stats, mute, receiverStatus;
   private SharedPreferences prefs;
   private final ReceiverWorker sessions = new ReceiverWorker();
+  private final Handler handler = new Handler(Looper.getMainLooper());
   private LanSelection.Binding binding;
   private ConnectivityManager.NetworkCallback networkWatcher;
   private final LanSelection lan = new LanSelection();
   private final Map<String, Boolean> guideExpanded = new HashMap<>();
-  private final Runnable checkNetwork = this::refreshNetwork;
+  private final NetworkChecks networkChecks =
+      new NetworkChecks(handler::postDelayed, handler::removeCallbacks, this::refreshNetwork);
   private boolean started;
 
+  private void updateNetworkChecks() {
+    boolean needed = started && !isFinishing() && !air && (tab == 0 || sessions.active());
+    networkChecks.monitor(needed, networkWatcher != null);
+  }
+
   private void refreshNetwork() {
-    if (isFinishing() || air) return;
+    if (!started || isFinishing() || air) return;
     Map<InetAddress, Long> current = addresses();
     if (sessions.active()) {
       if (!binding.isCurrent(current)) stop("networkChanged");
-      else if (networkWatcher == null) {
-        // Registration can fail. Keep checking only while a receiver is active.
-        handler.postDelayed(checkNetwork, 3000);
-      }
     } else if (tab == 0 && lan.changed(current)) {
       home();
     }
@@ -71,15 +74,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             .build();
     networkWatcher =
         new ConnectivityManager.NetworkCallback() {
-          private void changed() {
-            if (this != networkWatcher) return;
-            handler.removeCallbacks(checkNetwork);
-            handler.postDelayed(checkNetwork, 800);
-          }
-
           @Override
           public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
-            changed();
+            if (this == networkWatcher) networkChecks.changed();
           }
 
           @Override
@@ -87,19 +84,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (this != networkWatcher) return;
             if (sessions.active() && binding.network == network.getNetworkHandle())
               stop("networkChanged");
-            changed();
+            networkChecks.changed();
           }
         };
     try {
       cm.registerNetworkCallback(request, networkWatcher, handler);
-      handler.postDelayed(checkNetwork, 800);
     } catch (RuntimeException unavailable) {
       networkWatcher = null;
     }
+    updateNetworkChecks();
+    networkChecks.changed();
   }
 
   private void unwatchNetwork() {
-    handler.removeCallbacks(checkNetwork);
+    networkChecks.monitor(false, false);
     if (networkWatcher == null) return;
     try {
       getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkWatcher);
@@ -115,7 +113,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private static final String AIR_PACKAGE = "io.github.jqssun.airplay";
   private static final String AIR_RELEASES =
       "https://github.com/jqssun/android-airplay-server/releases/latest";
-  private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable hide =
       () -> {
         if (controls != null) controls.setVisibility(View.GONE);
@@ -505,8 +502,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
               }
             });
     sessions.start(receiver);
-    handler.removeCallbacks(checkNetwork);
-    handler.postDelayed(checkNetwork, 800);
+    networkChecks.changed();
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     home();
   }
@@ -516,7 +512,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     seq++;
     if (isInPictureInPictureMode() && !isFinishing()) finish();
     sessions.stop();
-    if (networkWatcher == null) handler.removeCallbacks(checkNetwork);
     binding = null;
     playing = false;
     key = null;
@@ -796,6 +791,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   private void home() {
     if (playing) return;
+    updateNetworkChecks();
     handler.removeCallbacks(hide);
     controls = null;
     stats = mute = null;
