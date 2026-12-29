@@ -26,7 +26,6 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   private Avc avc;
   private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
   private boolean started, waitKey = true;
-  volatile boolean muted;
   private long last, bytes;
   private int frames;
   private final VideoDrain videoDrain = new VideoDrain();
@@ -35,7 +34,11 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   Player(Surface surface, Events listener, boolean mute) {
     display = surface;
     events = listener;
-    muted = mute;
+    samples.mute(mute);
+  }
+
+  void mute(boolean value) {
+    samples.mute(value);
   }
 
   public void published() {
@@ -62,13 +65,17 @@ final class Player implements Rtmp.Sink, AutoCloseable {
       }
   }
 
-  private void stopSound() {
+  private void resetSound() {
     release(audio);
     audio = null;
-    audioConfig = null;
     samples.clear();
     retrySoundAt = 0;
     releaseTrack();
+  }
+
+  private void stopSound() {
+    resetSound();
+    audioConfig = null;
   }
 
   private void releaseTrack() {
@@ -102,6 +109,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   }
 
   public void packet(boolean picture, byte[] b, long ms) throws IOException {
+    if (samples.takeReset()) resetSound();
     bytes += b.length;
     drainVideo();
     if (picture) {
@@ -132,20 +140,13 @@ final class Player implements Rtmp.Sink, AutoCloseable {
             return;
           }
           byte[] config = Arrays.copyOfRange(b, 2, b.length);
-          if (audio != null && Arrays.equals(config, audioConfig)) return;
+          if (Arrays.equals(config, audioConfig)) return;
           stopSound();
-          int rate = (b[2] & 7) * 2 + ((b[3] & 128) >> 7), channels = (b[3] & 120) >> 3;
-          int[] hz = {
-            96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350
-          };
-          if (rate >= hz.length || channels < 1 || channels > 2) return;
-          MediaFormat f = MediaFormat.createAudioFormat("audio/mp4a-latm", hz[rate], channels);
-          f.setByteBuffer("csd-0", ByteBuffer.wrap(config));
-          audio = MediaCodec.createDecoderByType("audio/mp4a-latm");
-          audio.configure(f, null, null, 0);
-          audio.start();
           audioConfig = config;
-        } else if (audio != null && b[1] == 1) feedAudio(b, ms * 1000);
+        } else if (audioConfig != null && b[1] == 1 && samples.audible()) {
+          if (audio == null) startAudio();
+          feedAudio(b, ms * 1000);
+        }
       } catch (IOException | RuntimeException e) {
         stopSound();
       }
@@ -180,6 +181,21 @@ final class Player implements Rtmp.Sink, AutoCloseable {
       drainVideo();
       return true;
     }
+  }
+
+  // Keep the latest AAC header across mute, but never reuse pre-mute decoder output.
+  private void startAudio() throws IOException {
+    int rate = (audioConfig[0] & 7) * 2 + ((audioConfig[1] & 128) >> 7);
+    int channels = (audioConfig[1] & 120) >> 3;
+    int[] hz = {
+      96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350
+    };
+    if (rate >= hz.length || channels < 1 || channels > 2) throw new IOException("AAC format");
+    MediaFormat f = MediaFormat.createAudioFormat("audio/mp4a-latm", hz[rate], channels);
+    f.setByteBuffer("csd-0", ByteBuffer.wrap(audioConfig));
+    audio = MediaCodec.createDecoderByType("audio/mp4a-latm");
+    audio.configure(f, null, null, 0);
+    audio.start();
   }
 
   private void feedAudio(byte[] data, long pts) throws IOException {
@@ -233,6 +249,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
           return;
         }
       }
+      if (!samples.audible()) return;
       int written = sound.write(data, data.remaining(), AudioTrack.WRITE_NON_BLOCKING);
       if (written >= 0) return;
       releaseTrack();
@@ -268,8 +285,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
         }
       } else {
         ByteBuffer pcm = codec.getOutputBuffer(slot);
-        if (muted) samples.clear();
-        else if (pcm != null && info.size > 0) samples.offer(pcm);
+        if (pcm != null && info.size > 0) samples.offer(pcm);
         codec.releaseOutputBuffer(slot, false);
       }
     }

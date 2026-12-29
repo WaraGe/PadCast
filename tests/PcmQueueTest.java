@@ -23,7 +23,33 @@ public final class PcmQueueTest {
     return ByteBuffer.wrap(bytes).asReadOnlyBuffer();
   }
 
+  private static void checkMuteBetweenPackets() {
+    Track track = new Track();
+    PcmQueue queue = new PcmQueue(track);
+    queue.offer(block(1)); // A full track leaves the entire block pending.
+    queue.mute(true);
+    queue.mute(false);
+    track.available = 16384;
+    queue.offer(block(2)); // Late output from the old decoder.
+    if (queue.audible() || !queue.takeReset() || queue.takeReset())
+      throw new AssertionError("Missed or repeated mute reset");
+    queue.offer(block(3));
+    if (track.played.size() != 4096 || track.played.toByteArray()[0] != 3)
+      throw new AssertionError("Replayed audio after rapid mute and unmute");
+
+    queue.mute(true);
+    if (!queue.takeReset() || queue.audible()) throw new AssertionError("Mute not held");
+    queue.offer(block(4));
+    queue.mute(true);
+    if (queue.takeReset()) throw new AssertionError("Repeated mute reset");
+    queue.mute(false);
+    queue.offer(block(5));
+    if (track.played.size() != 8192 || track.played.toByteArray()[4096] != 5)
+      throw new AssertionError("Muted block escaped on resume");
+  }
+
   public static void main(String[] args) {
+    checkMuteBetweenPackets();
     Track track = new Track();
     PcmQueue queue = new PcmQueue(track);
     byte[] decoded = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -55,6 +81,6 @@ public final class PcmQueueTest {
     if (played.length != 12288) throw new AssertionError("unbounded backlog");
     for (int i = 0; i < played.length; i++)
       if (played[i] != 99 + i / 4096) throw new AssertionError("stale audio");
-    System.out.println("PASS partial PCM writes, decoder reuse, reset and bounded backlog");
+    System.out.println("PASS PCM mute transitions, partial writes, decoder reuse, reset and bounded backlog");
   }
 }

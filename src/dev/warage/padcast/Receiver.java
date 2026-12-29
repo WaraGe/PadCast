@@ -12,7 +12,7 @@ final class Receiver implements ReceiverWorker.Session {
   private volatile boolean stopped, muted;
   private volatile ServerSocket server;
   private volatile Socket peer;
-  private volatile Player player;
+  private Player player;
 
   Receiver(
       InetAddress address, String key, Surface surface, boolean muted, Player.Events listener) {
@@ -24,10 +24,14 @@ final class Receiver implements ReceiverWorker.Session {
   }
 
   @Override
-  public void mute(boolean value) {
+  public synchronized void mute(boolean value) {
     muted = value;
-    Player p = player;
-    if (p != null) p.muted = value;
+    if (player != null) player.mute(value);
+  }
+
+  private synchronized void attach(Player next) {
+    player = next;
+    if (next != null) next.mute(muted);
   }
 
   @Override
@@ -61,8 +65,7 @@ final class Receiver implements ReceiverWorker.Session {
           if (stopped) return;
           if (!socket.getInetAddress().isSiteLocalAddress()) continue;
           try (Player decoder = new Player(surface, events, muted)) {
-            player = decoder;
-            decoder.muted = muted;
+            attach(decoder);
             new Rtmp(socket, key, decoder).run();
           } catch (IOException | RuntimeException e) {
             if (!stopped)
@@ -75,7 +78,7 @@ final class Receiver implements ReceiverWorker.Session {
                               ? "format"
                               : e instanceof EOFException ? "ended" : "retry");
           } finally {
-            player = null;
+            attach(null);
           }
         }
       }
