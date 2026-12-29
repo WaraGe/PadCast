@@ -3,32 +3,53 @@ package dev.warage.padcast;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
-/** Keep the address shown on the receiver card stable across network enumeration changes. */
+/** Keep the displayed address stable, but never reuse a session on a different network. */
 final class LanSelection {
-  private List<InetAddress> shown = Collections.emptyList();
-  private InetAddress selected;
+  static final class Binding {
+    final InetAddress address;
+    final long network;
 
-  boolean changed(List<InetAddress> current) {
-    // MainActivity deduplicates addresses. Reordering alone should not reset the UI.
-    return shown.size() != current.size() || !shown.containsAll(current);
+    Binding(InetAddress address, long network) {
+      this.address = address;
+      this.network = network;
+    }
+
+    boolean isCurrent(Map<InetAddress, Long> current) {
+      Long handle = current.get(address);
+      return handle != null && handle == network;
+    }
   }
 
-  InetAddress display(List<InetAddress> current) {
+  private Map<InetAddress, Long> shown = Collections.emptyMap();
+  private InetAddress selected;
+
+  boolean changed(Map<InetAddress, Long> current) {
+    return !shown.equals(current);
+  }
+
+  InetAddress display(Map<InetAddress, Long> current) {
     if (changed(current)) {
-      shown = new ArrayList<>(current);
-      if (!shown.contains(selected)) selected = shown.isEmpty() ? null : shown.get(0);
+      shown = new LinkedHashMap<>(current);
+      if (!shown.containsKey(selected))
+        selected = shown.isEmpty() ? null : shown.keySet().iterator().next();
     }
     return selected;
   }
 
   void next() {
-    if (!shown.isEmpty()) selected = shown.get((shown.indexOf(selected) + 1) % shown.size());
+    if (shown.isEmpty()) return;
+    List<InetAddress> addresses = new ArrayList<>(shown.keySet());
+    selected = addresses.get((addresses.indexOf(selected) + 1) % addresses.size());
   }
 
-  // A change between rendering the card and tapping Start must not silently switch networks.
-  InetAddress forStart(List<InetAddress> current) {
-    return selected != null && current.contains(selected) ? selected : null;
+  // A network change between rendering the card and tapping Start requires a fresh selection.
+  Binding forStart(Map<InetAddress, Long> current) {
+    if (selected == null) return null;
+    Binding binding = new Binding(selected, shown.get(selected));
+    return binding.isCurrent(current) ? binding : null;
   }
 }

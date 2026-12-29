@@ -34,17 +34,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private TextView stats, mute, receiverStatus;
   private SharedPreferences prefs;
   private final ReceiverWorker sessions = new ReceiverWorker();
-  private InetAddress address;
+  private LanSelection.Binding binding;
   private ConnectivityManager.NetworkCallback networkWatcher;
   private final LanSelection lan = new LanSelection();
   private final Map<String, Boolean> guideExpanded = new HashMap<>();
   private final Runnable checkNetwork = this::refreshNetwork;
 
   private void refreshNetwork() {
-    if (networkWatcher == null || isFinishing() || air) return;
-    java.util.List<InetAddress> current = addresses();
+    if (isFinishing() || air) return;
+    Map<InetAddress, Long> current = addresses();
     if (sessions.active()) {
-      if (!current.contains(address)) stop("networkChanged");
+      if (!binding.isCurrent(current)) stop("networkChanged");
+      else if (networkWatcher == null) {
+        // Registration can fail. Keep checking only while a receiver is active.
+        handler.postDelayed(checkNetwork, 3000);
+      }
     } else if (tab == 0 && lan.changed(current)) {
       home();
     }
@@ -78,6 +82,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
           @Override
           public void onLost(Network network) {
+            if (this != networkWatcher) return;
+            if (sessions.active() && binding.network == network.getNetworkHandle())
+              stop("networkChanged");
             changed();
           }
         };
@@ -313,8 +320,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     home();
   }
 
-  private java.util.List<InetAddress> addresses() {
-    ArrayList<InetAddress> list = new ArrayList<>();
+  private Map<InetAddress, Long> addresses() {
+    Map<InetAddress, Long> networks = new LinkedHashMap<>();
     try {
       ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
       for (Network n : cm.getAllNetworks()) {
@@ -326,17 +333,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (links != null)
           for (LinkAddress a : links.getLinkAddresses()) {
             InetAddress ip = a.getAddress();
-            if (ip instanceof Inet4Address && ip.isSiteLocalAddress() && !list.contains(ip))
-              list.add(ip);
+            if (ip instanceof Inet4Address && ip.isSiteLocalAddress())
+              networks.merge(ip, n.getNetworkHandle(), Math::min);
           }
       }
     } catch (RuntimeException ignored) {
     }
-    return list;
+    return networks;
   }
 
   private String serverUrl() {
-    return "rtmp://" + address.getHostAddress() + ":1935/live";
+    return "rtmp://" + binding.address.getHostAddress() + ":1935/live";
   }
 
   private String url() {
@@ -400,9 +407,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       toast(t("잠시 후 다시 시도하세요", "Try again shortly"));
       return;
     }
-    java.util.List<InetAddress> ips = addresses();
-    address = lan.forStart(ips);
-    if (address == null) {
+    Map<InetAddress, Long> ips = addresses();
+    binding = lan.forStart(ips);
+    if (binding == null) {
       state = ips.isEmpty() ? "wifi" : "networkChanged";
       home();
       return;
@@ -414,7 +421,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     detail = "";
     Receiver receiver =
         new Receiver(
-            address,
+            binding.address,
             key,
             surface.getHolder().getSurface(),
             muted,
@@ -439,7 +446,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         return;
                       }
                       if (s.equals("bind")) {
-                        stop(addresses().contains(address) ? "bind" : "networkChanged");
+                        stop(binding.isCurrent(addresses()) ? "bind" : "networkChanged");
                         return;
                       }
                       if (playing) {
@@ -498,6 +505,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     seq++;
     if (isInPictureInPictureMode() && !isFinishing()) finish();
     sessions.stop();
+    if (networkWatcher == null) handler.removeCallbacks(checkNetwork);
+    binding = null;
     playing = false;
     key = null;
     detail = "";
@@ -633,7 +642,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   private void rtmpCards(LinearLayout left, LinearLayout right) {
     if (!sessions.active()) {
-      java.util.List<InetAddress> ips = addresses();
+      Map<InetAddress, Long> ips = addresses();
       InetAddress selected = lan.display(ips);
       if (selected != null && state.equals("wifi")) state = "idle";
       feature(
