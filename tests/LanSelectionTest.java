@@ -27,19 +27,21 @@ public final class LanSelectionTest {
     LanSelection lan = new LanSelection();
     check(lan.forStart(both) == null, "nothing displayed yet");
     check(wifi.equals(lan.display(both)), "initial selection");
-    lan.next();
-    check(wired.equals(lan.display(both)), "change address");
+    check(lan.next(replacement) == null, "do not cycle a stale list");
+    check(wifi.equals(lan.forStart(both).address), "stale tap must not change selection");
+    check(wired.equals(lan.next(reversed)), "cycle in displayed order");
     check(wired.equals(lan.forStart(reversed).address), "reordered before start");
     check(!lan.changed(reversed), "reordering must not rebuild the card");
     check(wired.equals(lan.display(reversed)), "reordered on redraw");
-    lan.next();
-    check(wifi.equals(lan.display(both)), "wrap selection");
+    check(wifi.equals(lan.next(both)), "wrap selection");
+    check(wifi.equals(lan.forStart(both).address), "start on the address shown after cycling");
     check(wifi.equals(lan.display(replacement)), "retain address when another one changes");
     check(lan.forStart(Collections.singletonMap(other, 303L)) == null, "lost selection before start");
     check(other.equals(lan.display(Collections.singletonMap(other, 303L))), "show replacement");
+    check(lan.next(Collections.singletonMap(other, 303L)) == null, "only one address");
     check(other.equals(lan.forStart(Collections.singletonMap(other, 303L)).address), "start after redraw");
     check(lan.forStart(none) == null && lan.display(none) == null, "offline");
-    lan.next();
+    check(lan.next(none) == null, "no selection while offline");
     check(lan.forStart(both) == null, "do not bind an unseen address on reconnect");
     check(wifi.equals(lan.display(both)), "reconnect");
     LanSelection.Binding active = lan.forStart(both);
@@ -48,12 +50,21 @@ public final class LanSelectionTest {
     check(!active.isCurrent(none), "active network disconnected");
     Map<InetAddress, Long> reused = new LinkedHashMap<>(both);
     reused.put(InetAddress.getByName("192.168.1.8"), 404L);
+    check(lan.next(reused) == null, "refresh if the network changed behind the same IP");
     check(lan.changed(reused), "same IP on a new network must refresh the card");
     check(!active.isCurrent(reused), "old key must expire when another LAN reuses the IP");
     check(lan.forStart(reused) == null, "network changed before Start");
     check(wifi.equals(lan.display(reused)), "show the replacement network");
     check(lan.forStart(reused).network == 404L, "fresh start on replacement network");
     check(!active.isCurrent(reused), "redraw cannot migrate an active session");
+    Map<InetAddress, Long> three = new LinkedHashMap<>(both);
+    three.put(other, 303L);
+    Map<InetAddress, Long> rotated = new LinkedHashMap<>(reversed);
+    rotated.put(other, 303L);
+    lan.display(three);
+    check(wired.equals(lan.next(three)), "second address");
+    check(other.equals(lan.next(rotated)), "cycle in original order");
+    check(wifi.equals(lan.next(rotated)), "wrap in original order");
     System.out.println("PASS LAN selection, network replacement, address reuse and reconnect");
   }
 }

@@ -179,16 +179,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     v.setGravity(Gravity.CENTER);
     v.setMinHeight(dp(48));
     pad(v, 16, 8);
-    StateListDrawable background = new StateListDrawable();
-    GradientDrawable focused = Glass.surface(this, Glass.INNER, primary);
-    focused.setStroke(dp(3), 0xff214b91);
-    background.addState(new int[] {android.R.attr.state_focused}, focused);
-    background.addState(new int[0], Glass.surface(this, Glass.INNER, primary));
     v.setBackground(
         new RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x406887ff),
-            background,
+            Glass.control(this, primary),
             null));
+    buttonRole(v);
+    v.setOnClickListener(listener);
+    return v;
+  }
+
+  private void buttonRole(TextView v) {
     v.setAccessibilityDelegate(
         new View.AccessibilityDelegate() {
           @Override
@@ -197,9 +198,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             info.setClassName(Button.class.getName());
           }
         });
-    v.setOnClickListener(listener);
     v.setFocusable(true);
-    return v;
+  }
+
+  private void textAction(TextView v, int outlineColor) {
+    buttonRole(v);
+    v.setGravity(Gravity.CENTER_VERTICAL);
+    v.setMinHeight(dp(48));
+    GradientDrawable outline = shape(Color.TRANSPARENT, Glass.INNER, 0);
+    outline.setStroke(dp(2), outlineColor);
+    StateListDrawable focus = new StateListDrawable();
+    focus.addState(new int[] {android.R.attr.state_focused}, outline);
+    v.setBackground(focus);
+    pad(v, 8, 4);
   }
 
   private void fill(LinearLayout row, View item) {
@@ -217,12 +228,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     if (tab == 1) {
       boolean initial = guideExpanded.getOrDefault(label, v.getChildCount() == 1);
       description.setVisibility(initial ? View.VISIBLE : View.GONE);
-      title.setGravity(Gravity.CENTER_VERTICAL);
-      title.setMinHeight(dp(48));
+      textAction(title, ACCENT);
       title.setCompoundDrawablePadding(dp(8));
       title.setCompoundDrawablesWithIntrinsicBounds(
           0, 0, initial ? R.drawable.collapse : R.drawable.expand, 0);
-      title.setFocusable(true);
       title.setContentDescription(
           label + t(initial ? ", 접기" : ", 펼치기", initial ? ", collapse" : ", expand"));
       title.setOnClickListener(
@@ -654,14 +663,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       if (selected != null) {
         TextView ip = text("LAN    " + selected.getHostAddress(), 14, LIGHT, true);
         if (ips.size() > 1) {
-          ip.setText(ip.getText() + t("   ·   주소 변경", "   ·   Change address"));
-          ip.setGravity(Gravity.CENTER_VERTICAL);
-          ip.setMinHeight(dp(48));
-          ip.setFocusable(true);
+          String change = t("   ·   주소 변경", "   ·   Change address");
+          ip.setText(ip.getText() + change);
+          textAction(ip, LIGHT);
+          ip.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
           ip.setOnClickListener(
               v -> {
-                lan.next();
-                home();
+                if (!v.isAttachedToWindow()) return;
+                InetAddress next = lan.next(addresses());
+                if (next == null) home();
+                else ip.setText("LAN    " + next.getHostAddress() + change);
               });
         }
         left.addView(ip);

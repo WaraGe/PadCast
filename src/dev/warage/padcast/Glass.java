@@ -3,6 +3,7 @@ package dev.warage.padcast;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.view.View;
 
 /** Shared geometry for nested surfaces and the two floating controls. */
@@ -19,10 +20,19 @@ final class Glass {
     return g;
   }
 
-  static GradientDrawable surface(Context context, int radius, boolean accent) {
+  private static GradientDrawable surface(Context context, boolean accent) {
     return accent
-        ? gradient(context, radius, 0, 0xff96f4db, 0xff78e9d2)
-        : gradient(context, radius, 0x24506a98, 0xfff7f9fc, 0xffedf2f9);
+        ? gradient(context, INNER, 0, 0xff96f4db, 0xff78e9d2)
+        : gradient(context, INNER, 0x24506a98, 0xfff7f9fc, 0xffedf2f9);
+  }
+
+  static StateListDrawable control(Context context, boolean accent) {
+    StateListDrawable states = new StateListDrawable();
+    GradientDrawable focused = surface(context, accent);
+    focused.setStroke(Math.round(3 * context.getResources().getDisplayMetrics().density), 0xff214b91);
+    states.addState(new int[] {android.R.attr.state_focused}, focused);
+    states.addState(new int[0], surface(context, accent));
+    return states;
   }
 
   static GradientDrawable panel(Context context, int radius) {
@@ -41,7 +51,7 @@ final class Glass {
   }
 
   static void toggle(View view) {
-    view.setBackground(surface(view.getContext(), INNER, false));
+    view.setBackground(control(view.getContext(), false));
     int x = Math.round(PAD * view.getResources().getDisplayMetrics().density);
     view.setPadding(x, x / 2, x, x / 2);
   }

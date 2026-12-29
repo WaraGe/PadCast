@@ -40,10 +40,12 @@ final class LanSelection {
     return selected;
   }
 
-  void next() {
-    if (shown.isEmpty()) return;
+  // A tap belongs to the choices on screen. Refresh the card if those choices changed.
+  InetAddress next(Map<InetAddress, Long> current) {
+    if (shown.size() < 2 || changed(current)) return null;
     List<InetAddress> addresses = new ArrayList<>(shown.keySet());
     selected = addresses.get((addresses.indexOf(selected) + 1) % addresses.size());
+    return selected;
   }
 
   // A network change between rendering the card and tapping Start requires a fresh selection.
