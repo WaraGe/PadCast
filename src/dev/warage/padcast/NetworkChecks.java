@@ -19,14 +19,20 @@ final class NetworkChecks implements Runnable {
   }
 
   void monitor(boolean needed, boolean hasCallback) {
+    boolean wasPolling = polling;
     enabled = needed;
     polling = needed && !hasCallback;
-    if (!enabled || (hasCallback && scheduled == POLL_MS)) cancel();
+    if (!enabled || (wasPolling && hasCallback && scheduled == POLL_MS)) cancel();
     if (polling) schedule(POLL_MS);
   }
 
   void changed() {
     if (enabled) schedule(SETTLE_MS);
+  }
+
+  // An incomplete scan may be the last event even when the callback is registered.
+  void retry() {
+    if (enabled) schedule(POLL_MS);
   }
 
   private void schedule(long delay) {

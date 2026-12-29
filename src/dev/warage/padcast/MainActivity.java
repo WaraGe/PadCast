@@ -330,9 +330,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   private Map<InetAddress, Long> addresses() {
     Map<InetAddress, Long> networks = new LinkedHashMap<>();
+    ConnectivityManager cm;
+    Network[] candidates;
     try {
-      ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-      for (Network n : cm.getAllNetworks()) {
+      cm = getSystemService(ConnectivityManager.class);
+      candidates = cm.getAllNetworks();
+    } catch (RuntimeException unavailable) {
+      networkChecks.retry();
+      return networks;
+    }
+    for (Network n : candidates) {
+      try {
         NetworkCapabilities caps = cm.getNetworkCapabilities(n);
         if (caps == null
             || (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
@@ -344,8 +352,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (ip instanceof Inet4Address && ip.isSiteLocalAddress())
               networks.merge(ip, n.getNetworkHandle(), Math::min);
           }
+      } catch (RuntimeException unavailable) {
+        // A disappearing interface must not hide a healthy connection later in the list.
+        networkChecks.retry();
       }
-    } catch (RuntimeException ignored) {
     }
     return networks;
   }

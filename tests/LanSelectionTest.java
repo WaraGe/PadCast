@@ -57,6 +57,22 @@ public final class LanSelectionTest {
     monitor.monitor(true, false);
     monitor.monitor(true, true);
     check(queue.pending == null, "fallback retained after registration succeeded");
+
+    int before = queue.posts;
+    for (int i = 0; i < 100; i++) monitor.retry();
+    monitor.monitor(true, true);
+    check(queue.posts == before + 1, "failed interfaces scheduled duplicate retries");
+    queue.tick(3000);
+    check(queue.pending == null, "successful retry triggered permanent polling");
+    monitor.retry();
+    monitor.changed();
+    monitor.retry();
+    queue.tick(800);
+    check(queue.pending == null, "retry postponed a pending callback");
+    monitor.retry();
+    monitor.monitor(false, false);
+    monitor.retry();
+    check(queue.pending == null, "retry while backgrounded");
   }
 
   public static void main(String[] args) throws Exception {
