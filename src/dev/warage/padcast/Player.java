@@ -5,6 +5,7 @@ import android.view.Surface;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.function.IntSupplier;
 
 /** Decoders and their buffers belong to the socket worker. */
 final class Player implements Rtmp.Sink, AutoCloseable {
@@ -30,6 +31,8 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   private long last, bytes;
   private int frames;
   private final VideoDrain videoDrain = new VideoDrain();
+  private final IntSupplier videoInput = () -> video.dequeueInputBuffer(18_000);
+  private final Runnable videoOutput = this::drainVideo;
   private int videoInputSize = 2 * 1024 * 1024;
 
   Player(Surface surface, Events listener, boolean mute) {
@@ -185,7 +188,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
 
   private boolean feedVideo(byte[] data, long pts, boolean keyFrame) throws IOException {
     while (true) {
-      int slot = video.dequeueInputBuffer(18000);
+      int slot = VideoDrain.inputSlot(keyFrame, videoInput, videoOutput);
       if (slot < 0) return false;
       ByteBuffer dst = video.getInputBuffer(slot);
       if (dst == null) throw new IOException("Video input unavailable");

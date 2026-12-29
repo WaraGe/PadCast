@@ -416,6 +416,25 @@ public final class StartupTest {
       throw new AssertionError("Audio retry changed the first-frame or idle deadline");
   }
 
+  private static void checkVideoInput(boolean keyFrame, int misses, int expectedSlot, int attempts) {
+    class Decoder {
+      int reads, drains;
+
+      int dequeue() {
+        if (reads != drains || reads >= attempts) throw new AssertionError("Unexpected input retry");
+        return ++reads <= misses ? -1 : 7;
+      }
+
+      void drain() {
+        drains++;
+      }
+    }
+    Decoder decoder = new Decoder();
+    int slot = VideoDrain.inputSlot(keyFrame, decoder::dequeue, decoder::drain);
+    if (slot != expectedSlot || decoder.reads != attempts || decoder.drains != attempts - 1)
+      throw new AssertionError("Decoder input pressure");
+  }
+
   private static void checkDecoderReplacement() {
     VideoDrain drain = new VideoDrain();
     long now = 0;
@@ -442,6 +461,12 @@ public final class StartupTest {
     checkPausedAudio(true, false);
     checkPausedAudio(true, true);
     System.out.println("PASS delayed audio during video and sender pauses");
+    checkVideoInput(true, 0, 7, 1);
+    checkVideoInput(true, 1, 7, 2);
+    checkVideoInput(true, 2, 7, 3);
+    checkVideoInput(true, 3, -1, 3);
+    checkVideoInput(false, 1, -1, 1);
+    System.out.println("PASS bounded key frame retries under decoder input pressure");
     checkDecoderReplacement();
     checkSlowTransfer(false);
     checkSlowTransfer(true);

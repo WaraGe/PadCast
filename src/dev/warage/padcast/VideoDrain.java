@@ -1,10 +1,23 @@
 package dev.warage.padcast;
 
-/** Tracks outstanding frames for one decoder, independently of the RTMP session. */
+import java.util.function.IntSupplier;
+
+/** Manages input pressure and outstanding frames for one video decoder. */
 final class VideoDrain {
   private int pending;
   private long lastInput;
   private boolean rendered;
+
+  static int inputSlot(boolean keyFrame, IntSupplier dequeue, Runnable drain) {
+    // After a rotation the sender may pause on a single key frame. Free output
+    // between attempts, but bound the time spent blocking the socket worker.
+    int slot = dequeue.getAsInt();
+    for (int retry = 0; slot < 0 && keyFrame && retry < 2; retry++) {
+      drain.run();
+      slot = dequeue.getAsInt();
+    }
+    return slot;
+  }
 
   void reset() {
     pending = 0;
