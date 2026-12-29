@@ -288,7 +288,78 @@ public final class StartupTest {
     }
   }
 
+  // Frequent short reads can defer the next complete packet well past the startup deadline.
+  // A decoder may already have a frame ready even though no socket read has timed out.
+  private static final class SlowTransfer extends Publisher {
+    int packets, rendered, polls;
+    long queuedAt;
+
+    final boolean stalled;
+
+    SlowTransfer(boolean stalled) {
+      super(true);
+      this.stalled = stalled;
+    }
+
+    public void packet(boolean video, byte[] data, long ms) {
+      if (!video || packets != rendered) throw new AssertionError("Previous frame not drained");
+      if (packets > 0 && (data.length != 80 || data[79] != packets + 1))
+        throw new AssertionError("Fragmented payload changed");
+      queuedAt = now;
+      packets++;
+    }
+
+    public boolean hasPendingVideo() {
+      return packets > rendered;
+    }
+
+    public void drainVideo() {
+      if (++polls > (stalled ? 20 : 10)) throw new AssertionError("Polled decoder for every byte");
+      if (stalled) return;
+      if (now - queuedAt < 125_000_000L) return;
+      if (now - queuedAt > 200_000_000L) throw new AssertionError("Delayed frame");
+      started = true;
+      rendered++;
+    }
+
+    public InputStream getInputStream() {
+      return new FilterInputStream(super.getInputStream()) {
+        byte[] fragment;
+        int pos;
+
+        public int read(byte[] b, int off, int len) throws IOException {
+          if (packets == 0) return super.read(b, off, len);
+          if (packets == 3) return -1;
+          if (pos == 0) {
+            byte[] data = new byte[80];
+            data[79] = (byte) (packets + 1);
+            fragment = message(9, data);
+          }
+          now += 25_000_000L;
+          b[off] = fragment[pos++];
+          if (pos == fragment.length) pos = 0;
+          return 1;
+        }
+      };
+    }
+  }
+
+  private static void checkSlowTransfer(boolean stalled) throws IOException {
+    SlowTransfer p = new SlowTransfer(stalled);
+    try {
+      new Rtmp(p, "test", p, () -> p.now).run();
+      throw new AssertionError("Expected end of stream");
+    } catch (EOFException end) {
+      if (stalled || p.packets != 3 || p.rendered != 2) throw new AssertionError("Lost frame", end);
+    } catch (IOException startup) {
+      if (!stalled || !"NO_VIDEO".equals(startup.getMessage()) || p.now != 15_000_000_000L)
+        throw startup;
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    checkSlowTransfer(false);
+    checkSlowTransfer(true);
     checkPausedVideo(false);
     checkPausedVideo(true);
     System.out.println("PASS delayed video output, partial reads and idle deadlines");

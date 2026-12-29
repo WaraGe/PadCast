@@ -28,6 +28,7 @@ public final class Rtmp {
   }
 
   private static final int LIMIT = 4 * 1024 * 1024;
+  private static final int VIDEO_POLL_MS = 50;
 
   private static final class Chunk {
     long clock, delta;
@@ -48,7 +49,7 @@ public final class Rtmp {
   // Unread replies at shutdown can make a sender reset TCP before its last frame arrives.
   private long received, acknowledged, window;
   private final LongSupplier clock;
-  private long deadline;
+  private long deadline, lastVideoPoll;
   private boolean starting = true;
   private boolean finishing;
   private int readTimeout;
@@ -82,9 +83,16 @@ public final class Rtmp {
               boolean poll = accepted && sink.hasPendingVideo();
               if (!accepted) ms = Math.min(ms, 6500);
               // At normal frame rates the next packet usually arrives before this wake-up.
-              setReadTimeout(poll ? Math.min(ms, 50) : ms);
+              setReadTimeout(poll ? Math.min(ms, VIDEO_POLL_MS) : ms);
               try {
-                return super.read(b, off, len);
+                int count = super.read(b, off, len);
+                // Short reads may keep succeeding without completing the next packet.
+                // Service the decoder on elapsed time as well as socket timeouts.
+                if (count > 0
+                    && poll
+                    && clock.getAsLong() - lastVideoPoll >= VIDEO_POLL_MS * 1_000_000L)
+                  pollVideo();
+                return count;
               } catch (SocketTimeoutException timeout) {
                 if (poll) pollVideo();
                 else if (starting && accepted) throw new IOException("NO_VIDEO", timeout);
@@ -105,6 +113,7 @@ public final class Rtmp {
 
   private void pollVideo() {
     sink.drainVideo();
+    lastVideoPoll = clock.getAsLong();
     if (starting && !sink.waitingForVideo()) starting = false;
   }
 
@@ -319,6 +328,7 @@ public final class Rtmp {
       case 9:
         if (accepted) {
           sink.packet(c.type == 9, c.data, c.clock);
+          if (c.type == 9) lastVideoPoll = clock.getAsLong();
           if (starting && !sink.waitingForVideo()) {
             starting = false;
             setReadTimeout(15000);
