@@ -7,6 +7,9 @@ import android.graphics.*;
 import android.graphics.drawable.*;
 import android.net.*;
 import android.os.*;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.TtsSpan;
 import android.view.*;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -28,7 +31,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private SurfaceView surface;
   private View controls;
   private int consumedControlKey = KeyEvent.KEYCODE_UNKNOWN;
-  private TextView stats, mute;
+  private TextView stats, mute, receiverStatus;
   private SharedPreferences prefs;
   private final ReceiverWorker sessions = new ReceiverWorker();
   private InetAddress address;
@@ -153,7 +156,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     parent.addView(space, lp(dp(n), dp(n)));
   }
 
-  private TextView text(String s, int sp, int color, boolean bold) {
+  private TextView text(CharSequence s, int sp, int color, boolean bold) {
     TextView v = new TextView(this);
     v.setText(s);
     v.setTextColor(color);
@@ -340,6 +343,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     return serverUrl() + "/" + key;
   }
 
+  // Keep the original selectable text, including leading zeroes, and speak the key digit by digit.
+  private CharSequence withStreamKey(String prefix, boolean grouped) {
+    String digits = grouped ? key.substring(0, 4) + " " + key.substring(4) : key;
+    SpannableString value = new SpannableString(prefix + digits);
+    value.setSpan(
+        new TtsSpan.DigitsBuilder(key).build(),
+        prefix.length(),
+        value.length(),
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    return value;
+  }
+
   private boolean listening() {
     return sessions.active() && !state.equals("starting");
   }
@@ -353,7 +368,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
           SOFT,
           false);
     LinearLayout fields = box(false);
-    TextView values = text(serverUrl() + "\n" + key, 14, SOFT, false);
+    TextView values = text(withStreamKey(serverUrl() + "\n", false), 14, SOFT, false);
     values.setTextIsSelectable(true);
     fields.addView(values);
     gap(fields, 16);
@@ -431,9 +446,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         playing = false;
                         tab = 0;
                         detail = "";
+                        home();
+                      } else if (s.equals("ready")) {
+                        home();
+                      } else if (receiverStatus != null) {
+                        // A sender retry must not detach the focused button or reset the scroll view.
+                        String label = MainActivity.this.status();
+                        if (!label.contentEquals(receiverStatus.getText()))
+                          receiverStatus.setText(label);
                       }
-                      // A sender retry only changes the receiver card. Keep guide and settings focus.
-                      if (tab == 0 || s.equals("ready")) home();
                     });
               }
 
@@ -643,18 +664,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       gap(left, 24);
       left.addView(button(t("취소", "Cancel"), false, v -> stop("idle")));
     } else {
-      left.addView(text(status(), 22, Color.WHITE, true));
+      receiverStatus = text(status(), 22, Color.WHITE, true);
+      receiverStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+      left.addView(receiverStatus);
       gap(left, 24);
       left.addView(text(t("스트림 키", "Stream key"), 14, LIGHT, true));
       gap(left, 8);
-      TextView digits = text(key.substring(0, 4) + " " + key.substring(4), 32, Color.WHITE, true);
+      TextView digits = text(withStreamKey("", true), 32, Color.WHITE, true);
       digits.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
       digits.setSingleLine();
       digits.setAutoSizeTextTypeUniformWithConfiguration(
           14, 32, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
       left.addView(digits);
       gap(left, 8);
-      TextView u = text(url(), 14, LIGHT, false);
+      TextView u = text(withStreamKey(serverUrl() + "/", false), 14, LIGHT, false);
       u.setTextIsSelectable(true);
       left.addView(u);
       gap(left, 24);
@@ -720,6 +743,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
           .getDecorView()
           .setSystemUiVisibility(
               View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    receiverStatus = null;
     screen.removeAllViews();
     screen.setVisibility(View.VISIBLE);
     screen.setClickable(true);
@@ -956,7 +980,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       qrDialog =
           new AlertDialog.Builder(this)
               .setTitle(t("RTMP 주소 · 텍스트 QR", "RTMP URL · text QR"))
-              .setMessage(url())
+              .setMessage(withStreamKey(serverUrl() + "/", false))
               .setView(iv)
               .setPositiveButton(android.R.string.ok, null)
               .show();
@@ -1108,6 +1132,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       return;
     }
     if (qrDialog != null) qrDialog.dismiss();
+    receiverStatus = null;
     screen.removeAllViews();
     stage.setClickable(true);
     stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
