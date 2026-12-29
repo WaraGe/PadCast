@@ -357,6 +357,65 @@ public final class StartupTest {
     }
   }
 
+  // Leave one audio block pending, then send either video, nothing, or no first frame at all.
+  private static void checkPausedAudio(boolean firstVideo, boolean moreVideo) throws IOException {
+    class AudioTail extends Publisher {
+      boolean queued;
+      int drains;
+
+      AudioTail() {
+        super(true);
+      }
+
+      public void packet(boolean video, byte[] data, long ms) {
+        if (video) started = true;
+        else queued = true;
+      }
+
+      public boolean hasPendingAudio() {
+        return queued && drains < 3;
+      }
+
+      public void drainAudio() {
+        if (!hasPendingAudio()) throw new AssertionError("Polled empty audio queue");
+        drains++;
+      }
+
+      public InputStream getInputStream() {
+        return new FilterInputStream(super.getInputStream()) {
+          public int read(byte[] b, int off, int len) throws IOException {
+            if (AudioTail.this.read < 3) return super.read(b, off, len);
+            if (!queued) {
+              byte[] video = message(9, new byte[] {23, 1, 0, 0, 0, 1});
+              ByteArrayOutputStream packets = new ByteArrayOutputStream();
+              if (firstVideo) packets.write(video);
+              packets.write(message(8, new byte[] {(byte) 175, 1, 1, 2}));
+              if (moreVideo) for (int i = 0; i < 4; i++) packets.write(video);
+              System.arraycopy(packets.toByteArray(), 0, b, off, packets.size());
+              return packets.size();
+            }
+            if (hasPendingAudio() && (moreVideo || timeout != 50))
+              throw new AssertionError("Audio stranded behind video or a blocking read");
+            if (timeout <= 0 || now > 15_000_000_000L) throw new AssertionError("Idle timer");
+            now += timeout * 1_000_000L;
+            throw new SocketTimeoutException();
+          }
+        };
+      }
+    }
+    AudioTail p = new AudioTail();
+    try {
+      new Rtmp(p, "test", p, () -> p.now).run();
+      throw new AssertionError("Expected timeout");
+    } catch (SocketTimeoutException idle) {
+      if (!firstVideo) throw idle;
+    } catch (IOException startup) {
+      if (firstVideo || !"NO_VIDEO".equals(startup.getMessage())) throw startup;
+    }
+    if (p.drains != 3 || p.now != 15_000_000_000L)
+      throw new AssertionError("Audio retry changed the first-frame or idle deadline");
+  }
+
   private static void checkDecoderReplacement() {
     VideoDrain drain = new VideoDrain();
     long now = 0;
@@ -379,6 +438,10 @@ public final class StartupTest {
   }
 
   public static void main(String[] args) throws Exception {
+    checkPausedAudio(false, false);
+    checkPausedAudio(true, false);
+    checkPausedAudio(true, true);
+    System.out.println("PASS delayed audio during video and sender pauses");
     checkDecoderReplacement();
     checkSlowTransfer(false);
     checkSlowTransfer(true);

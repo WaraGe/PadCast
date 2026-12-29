@@ -23,6 +23,33 @@ public final class PcmQueueTest {
     return ByteBuffer.wrap(bytes).asReadOnlyBuffer();
   }
 
+  private static void checkPausedSender() {
+    Track track = new Track();
+    PcmQueue queue = new PcmQueue(track);
+    track.available = 2;
+    byte[] samples = {1, 2, 3, 4, 5, 6, 7, 8};
+    queue.offer(ByteBuffer.wrap(samples));
+    queue.drain(); // Still full. Do not spin or lose the unwritten samples.
+    if (!queue.hasPending() || track.played.size() != 2) throw new AssertionError("Missing tail");
+    track.available = 2;
+    queue.drain();
+    if (!queue.hasPending() || track.played.size() != 4) throw new AssertionError("Partial retry");
+    track.available = 100;
+    queue.drain();
+    queue.drain();
+    if (queue.hasPending() || !Arrays.equals(track.played.toByteArray(), samples))
+      throw new AssertionError("Lost or repeated tail without another packet");
+
+    track.available = 0;
+    queue.offer(block(9));
+    queue.mute(true);
+    queue.mute(false);
+    track.available = 4096;
+    queue.drain();
+    if (track.played.size() != 8 || !queue.takeReset() || queue.hasPending())
+      throw new AssertionError("Late retry crossed a mute boundary");
+  }
+
   private static void checkMuteBetweenPackets() {
     Track track = new Track();
     PcmQueue queue = new PcmQueue(track);
@@ -49,6 +76,7 @@ public final class PcmQueueTest {
   }
 
   public static void main(String[] args) {
+    checkPausedSender();
     checkMuteBetweenPackets();
     Track track = new Track();
     PcmQueue queue = new PcmQueue(track);

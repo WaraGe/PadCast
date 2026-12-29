@@ -22,7 +22,8 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   private AudioTrack sound;
   private final AacStream aac = new AacStream();
   private final PcmQueue samples = new PcmQueue(this::writeSound);
-  private long retrySoundAt;
+  private long retrySoundAt, lastAudioInput;
+  private int pendingAudio;
   private Avc avc;
   private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
   private boolean started, waitKey = true;
@@ -57,6 +58,35 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     if (video != null) drain(video, true);
   }
 
+  public boolean hasPendingAudio() {
+    return pendingAudio > 0 || samples.hasPending();
+  }
+
+  private void expireAudio() {
+    // Bound retries during a pause. A late decoder buffer must not play over resumed audio.
+    if (!hasPendingAudio() || System.nanoTime() - lastAudioInput < 500_000_000L) return;
+    if (pendingAudio > 0) resetSound();
+    else samples.clear();
+  }
+
+  public void drainAudio() {
+    if (samples.takeReset()) resetSound();
+    expireAudio();
+    if (!hasPendingAudio() || !samples.audible()) return;
+    try {
+      samples.drain();
+      if (pendingAudio > 0) drain(audio, false);
+    } catch (RuntimeException unavailable) {
+      audioFailed();
+    }
+  }
+
+  private void audioFailed() {
+    // Some senders publish their AAC header only once. Retry on fresh data, never sleep.
+    resetSound();
+    aac.failed(System.nanoTime());
+  }
+
   private static void release(MediaCodec codec) {
     if (codec != null)
       try {
@@ -68,6 +98,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   private void resetSound() {
     release(audio);
     audio = null;
+    pendingAudio = 0;
     samples.clear();
     retrySoundAt = 0;
     releaseTrack();
@@ -135,12 +166,11 @@ final class Player implements Rtmp.Sink, AutoCloseable {
         if (aac.configure(b)) resetSound();
       } else if (b[1] == 1 && b.length >= 4 && samples.audible() && aac.ready(System.nanoTime())) {
         try {
+          expireAudio();
           if (audio == null) startAudio();
           feedAudio(b, ms * 1000);
         } catch (IOException | RuntimeException unavailable) {
-          // Some senders publish their AAC header only once. Retry on fresh data, never sleep.
-          resetSound();
-          aac.failed(System.nanoTime());
+          audioFailed();
         }
       }
     }
@@ -195,6 +225,8 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     dst.clear();
     dst.put(data, 2, size);
     audio.queueInputBuffer(slot, 0, size, pts, 0);
+    pendingAudio++;
+    lastAudioInput = System.nanoTime();
     drain(audio, false);
   }
 
@@ -271,6 +303,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
           events.status("playing");
         }
       } else {
+        if (pendingAudio > 0 && info.size > 0) pendingAudio--;
         ByteBuffer pcm = codec.getOutputBuffer(slot);
         if (pcm != null && info.size > 0) samples.offer(pcm);
         codec.releaseOutputBuffer(slot, false);

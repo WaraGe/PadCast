@@ -41,9 +41,17 @@ final class PcmQueue {
     pending.limit(0);
   }
 
+  boolean hasPending() {
+    return pending.hasRemaining();
+  }
+
+  void drain() {
+    if (audible() && hasPending()) output.write(pending);
+  }
+
   void offer(ByteBuffer data) {
     if (!audible()) return;
-    if (pending.hasRemaining()) output.write(pending);
+    drain();
     if (!pending.hasRemaining() && audible()) output.write(data);
     if (!data.hasRemaining()) return;
 
