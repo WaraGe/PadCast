@@ -738,6 +738,33 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             false));
   }
 
+  private HomeViews homeViews;
+
+  private final class HomeViews extends HomeLayout {
+    final LinearLayout body = new CappedLinearLayout(MainActivity.this, 960);
+    final LinearLayout bar = box(true), content = box(false);
+    LinearLayout columns, left, right;
+
+    @Override
+    void apply(boolean wide, boolean shortWindow) {
+      pad(body, wide ? 16 : 8, shortWindow ? 8 : 16);
+      pad(bar, shortWindow ? 0 : 8, 0);
+      // Let the header scroll in shallow panes. Keep the scroll view and its buttons attached.
+      LinearLayout parent = shortWindow ? content : body;
+      if (bar.getParent() != parent) {
+        if (bar.getParent() != null) ((ViewGroup) bar.getParent()).removeView(bar);
+        LinearLayout.LayoutParams params = lp(-1, -2);
+        params.bottomMargin = dp(8);
+        parent.addView(bar, 0, params);
+      }
+      if (columns != null) {
+        columns.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        left.setLayoutParams(wide ? new LinearLayout.LayoutParams(0, -2, 1) : lp(-1, -2));
+        right.setLayoutParams(wide ? new LinearLayout.LayoutParams(0, -2, 1) : lp(-1, -2));
+      }
+    }
+  }
+
   private void home() {
     if (playing) return;
     handler.removeCallbacks(hide);
@@ -758,15 +785,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     screen.setClickable(true);
     root.setBackgroundColor(0xfff1f5fb);
     screen.setBackgroundColor(0xfff1f5fb);
-    Configuration config = getResources().getConfiguration();
-    boolean wide = config.screenWidthDp >= 720;
-    boolean shortWindow = config.screenHeightDp <= 360;
-    LinearLayout body = new CappedLinearLayout(this, 960);
+    homeViews = new HomeViews();
+    LinearLayout body = homeViews.body, bar = homeViews.bar, content = homeViews.content;
     body.setOrientation(LinearLayout.VERTICAL);
     screen.addView(body, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-    pad(body, wide ? 16 : 8, shortWindow ? 8 : 16);
-    LinearLayout bar = box(true);
-    if (!shortWindow) pad(bar, 8, 0);
     bar.addView(logo(40));
     gap(bar, 16);
     String heading = tab == 0 ? "PadCast" : tab == 1 ? t("사용법", "Guide") : t("설정", "Settings");
@@ -782,11 +804,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       badge.setBackground(shape(0xffdee8fa, 16, 0));
       bar.addView(badge);
     }
-    // In a shallow split window the fixed header and tabs can consume the entire viewport.
-    LinearLayout content = box(false);
-    LinearLayout headerParent = shortWindow ? content : body;
-    headerParent.addView(bar);
-    gap(headerParent, 8);
     ScrollView scroll = new ScrollView(this);
     scroll.setVerticalScrollBarEnabled(false);
     body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -804,21 +821,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         connectionModes.attach(content, air ? 0 : 1);
         gap(content, 24);
       }
-      LinearLayout layout = box(wide);
+      LinearLayout layout = homeViews.columns = box(false);
       layout.setGravity(Gravity.TOP);
       layout.setClipChildren(false);
       content.addView(layout);
-      LinearLayout left = card(), right = card();
+      LinearLayout left = homeViews.left = card();
+      LinearLayout right = homeViews.right = card();
       Glass.card(left, true);
-      if (wide) {
-        fill(layout, left);
-        gap(layout, 24);
-        fill(layout, right);
-      } else {
-        layout.addView(left);
-        gap(layout, 24);
-        layout.addView(right);
-      }
+      layout.addView(left);
+      gap(layout, 24);
+      layout.addView(right);
       if (air) airCards(left, right);
       else rtmpCards(left, right);
     } else if (tab == 1 && air) {
@@ -930,6 +942,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       gap(c, 8);
       c.addView(button(t("오픈소스 라이선스", "Open source license"), false, v -> license()));
     }
+    Configuration config = getResources().getConfiguration();
+    homeViews.resize(config.screenWidthDp, config.screenHeightDp);
     gap(body, 8);
     if (navigation == null) {
       String[] labels =
@@ -1142,6 +1156,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     if (qrDialog != null) qrDialog.dismiss();
     receiverStatus = null;
+    homeViews = null;
     screen.removeAllViews();
     stage.setClickable(true);
     stage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
@@ -1236,8 +1251,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   @Override
   public void onConfigurationChanged(Configuration c) {
     super.onConfigurationChanged(c);
-    if (playing) playerScreen();
-    else home();
+    // The playback panel remeasures itself. Recreating it would reveal hidden controls
+    // and drop keyboard focus on every split-screen resize.
+    if (playing) fit();
+    else if (homeViews != null) homeViews.resize(c.screenWidthDp, c.screenHeightDp);
   }
 
   @Override

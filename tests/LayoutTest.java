@@ -13,7 +13,29 @@ public final class LayoutTest {
     if (actual != expected) throw new AssertionError(vw + "x" + vh + " -> " + actual);
   }
 
+  private static void checkResize() {
+    StringBuilder changes = new StringBuilder();
+    HomeLayout home =
+        new HomeLayout() {
+          @Override
+          void apply(boolean wide, boolean shortWindow) {
+            changes.append(wide ? '2' : '1').append(shortWindow ? 'S' : 'F');
+          }
+        };
+    home.resize(320, 640);
+    for (int w = 320; w <= 719; w++) home.resize(w, 361);
+    home.resize(720, 361);
+    home.resize(1080, 720);
+    home.resize(720, 360);
+    home.resize(720, 240);
+    home.resize(719, 360);
+    home.resize(320, 361);
+    home.resize(840, 320);
+    if (!"1F2F2S1S1F2S".contentEquals(changes)) throw new AssertionError(changes);
+  }
+
   public static void main(String[] args) {
+    checkResize();
     checkPip(1920, 1080, 1778);
     checkPip(1080, 1920, 563);
     checkPip(720, 1280, 563);
