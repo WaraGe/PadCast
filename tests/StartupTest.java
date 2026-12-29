@@ -148,6 +148,66 @@ public final class StartupTest {
     if (replies.available() != 0) throw new AssertionError("Extra acknowledgement");
   }
 
+  // A sender can stop at the edge of its acknowledgement window, even mid-chunk.
+  private static void checkWindowLimitedSender() throws IOException {
+    final int window = 32768;
+    byte[] frame = new byte[65536];
+    for (int i = 0; i < frame.length; i++) frame[i] = (byte) (i * 31);
+    ByteArrayOutputStream wire = new ByteArrayOutputStream();
+    Publisher p = new Publisher(true) {
+      boolean publishing;
+
+      public InputStream getInputStream() {
+        return new ByteArrayInputStream(wire.toByteArray()) {
+          int seen, ack;
+
+          @Override
+          public int read(byte[] b, int off, int len) {
+            if (!publishing) return super.read(b, off, Math.min(128, len));
+            byte[] data = replies.toByteArray();
+            while (seen < data.length) {
+              if (data.length - seen < 16 || data[seen + 7] != 3)
+                throw new AssertionError("Unexpected response");
+              int next = java.nio.ByteBuffer.wrap(data, seen + 12, 4).getInt();
+              if (next <= ack || next > pos) throw new AssertionError("Invalid byte count");
+              ack = next;
+              seen += 16;
+            }
+            int credit = window - (pos - ack);
+            if (credit <= 0) throw new AssertionError("Sender waiting for acknowledgement at " + pos);
+            return super.read(b, off, Math.min(credit, len));
+          }
+        };
+      }
+
+      public void published() {
+        replies.reset();
+        publishing = true;
+      }
+
+      public void packet(boolean video, byte[] data, long ms) {
+        if (!video || started || !java.util.Arrays.equals(data, frame))
+          throw new AssertionError("Split video payload changed");
+        started = true;
+      }
+    };
+    byte[] handshake = new byte[3073];
+    handshake[0] = 3;
+    wire.write(handshake);
+    wire.write(p.command("connect"));
+    wire.write(p.command("publish"));
+    wire.write(p.message(5, new byte[] {0, 0, (byte) 128, 0}));
+    wire.write(p.message(1, new byte[] {0, 1, 0, 0}));
+    wire.write(p.message(9, frame));
+    wire.write(p.command("deleteStream"));
+    try {
+      new Rtmp(p, "test", p, () -> p.now).run();
+      throw new AssertionError("Session did not terminate");
+    } catch (EOFException end) {
+      if (!p.started) throw end;
+    }
+  }
+
   // A video-only publisher pauses with a partially transmitted second frame. No audio
   // or new video packet is available to trigger the decoder's normal output check.
   private static final class PausedPublisher extends Publisher {
@@ -234,7 +294,8 @@ public final class StartupTest {
     System.out.println("PASS delayed video output, partial reads and idle deadlines");
     checkAcknowledgements(false);
     checkAcknowledgements(true);
-    System.out.println("PASS requested and unrequested RTMP acknowledgements");
+    checkWindowLimitedSender();
+    System.out.println("PASS RTMP acknowledgements, including a window smaller than a chunk");
     for (boolean video : new boolean[] {false, true}) {
       Publisher p = new Publisher(video);
       try {

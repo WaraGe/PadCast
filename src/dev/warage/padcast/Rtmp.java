@@ -328,6 +328,26 @@ public final class Rtmp {
     }
   }
 
+  private void acknowledge() throws IOException {
+    control(3, received, 0);
+    acknowledged = received;
+  }
+
+  private void readPayload(Chunk chunk, int length) throws IOException {
+    // The sender can pause for an acknowledgement inside a single large RTMP chunk.
+    // Keep the RTMP boundary intact while splitting the underlying socket reads.
+    while (length > 0) {
+      long credit = window - (received - acknowledged);
+      boolean split = window != 0 && length > credit;
+      int part = split ? (int) Math.max(0, credit) : length;
+      in.readFully(chunk.data, chunk.pos, part);
+      chunk.pos += part;
+      received += part;
+      length -= part;
+      if (split) acknowledge();
+    }
+  }
+
   public void run() throws IOException {
     deadline = clock.getAsLong() + 12_000_000_000L;
     socket.setTcpNoDelay(true);
@@ -374,10 +394,7 @@ public final class Rtmp {
         c.data = new byte[c.size];
         c.pos = 0;
       }
-      int n = Math.min(unit, c.size - c.pos);
-      in.readFully(c.data, c.pos, n);
-      c.pos += n;
-      received += n;
+      readPayload(c, Math.min(unit, c.size - c.pos));
       if (c.pos == c.size) {
         dispatch(c);
         if (c.data != null) {
@@ -387,10 +404,7 @@ public final class Rtmp {
       }
       // Leave room for another chunk and its largest header before the peer has to pause.
       long ackAt = Math.max(window / 2, window - unit - 18L);
-      if (window != 0 && received - acknowledged >= ackAt) {
-        control(3, received, 0);
-        acknowledged = received;
-      }
+      if (window != 0 && received - acknowledged >= ackAt) acknowledge();
     }
   }
 }
