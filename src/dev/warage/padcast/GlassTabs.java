@@ -4,8 +4,10 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.*;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.OvershootInterpolator;
 import android.widget.*;
 import java.util.function.IntConsumer;
@@ -37,6 +39,7 @@ final class GlassTabs extends CappedLinearLayout {
     setGravity(Gravity.CENTER_VERTICAL);
     setLayoutDirection(LAYOUT_DIRECTION_LTR);
     setBaselineAligned(false);
+    setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
     setBackground(Glass.panel(context, 60));
     setWillNotDraw(false);
     setElevation(dp(6));
@@ -58,7 +61,10 @@ final class GlassTabs extends CappedLinearLayout {
       item.setIncludeFontPadding(false);
       item.setFocusable(true);
       StateListDrawable focus = new StateListDrawable();
-      focus.addState(new int[] {android.R.attr.state_focused}, Glass.surface(context, 42, false));
+      GradientDrawable outline = new GradientDrawable();
+      outline.setCornerRadius(dp(42));
+      outline.setStroke(dp(3), 0xff214b91);
+      focus.addState(new int[] {android.R.attr.state_focused}, outline);
       item.setBackground(focus);
       if (icons) {
         Drawable mark = context.getDrawable(marks[i]).mutate();
@@ -66,12 +72,31 @@ final class GlassTabs extends CappedLinearLayout {
         item.setCompoundDrawables(null, mark, null, null);
         item.setCompoundDrawablePadding(dp(3));
       }
+      item.setAccessibilityDelegate(
+          new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+              super.onInitializeAccessibilityNodeInfo(host, info);
+              info.setClassName(Button.class.getName());
+              info.setCollectionItemInfo(
+                  AccessibilityNodeInfo.CollectionItemInfo.obtain(
+                      0, 1, index, 1, false, host.isSelected()));
+            }
+          });
       item.setOnClickListener(v -> choose(index));
       addView(item, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
     }
     selected = initial;
     position = initial;
     colors();
+  }
+
+  @Override
+  public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+    super.onInitializeAccessibilityNodeInfo(info);
+    info.setCollectionInfo(
+        AccessibilityNodeInfo.CollectionInfo.obtain(
+            1, items.length, false, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE));
   }
 
   private int dp(float value) {
@@ -117,7 +142,12 @@ final class GlassTabs extends CappedLinearLayout {
           });
       wave.start();
     } else progress = 1;
-    if (changed) action.accept(index);
+    if (changed) {
+      // Switching pages detaches and reattaches this row. Preserve keyboard focus only.
+      boolean restoreFocus = items[index].isFocused() && !isInTouchMode();
+      action.accept(index);
+      if (restoreFocus && isAttachedToWindow() && selected == index) items[index].requestFocus();
+    }
   }
 
   private void update(float x, float pressure) {
