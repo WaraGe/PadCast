@@ -4,10 +4,11 @@ cd "$(dirname "$0")/.."
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 if [[ -n ${ECJ:-} ]]; then compiler=(java -jar "$ECJ" -1.8 -proc:none); else compiler=(javac --release 8); fi
-"${compiler[@]}" -d "$d" src/dev/warage/padcast/{Rtmp,Avc,VideoLayout,VideoDrain,LanSelection,PcmQueue,ReceiverWorker}.java \
-  tests/LayoutTest.java tests/Receive.java tests/AvcTest.java tests/StartupTest.java \
+"${compiler[@]}" -d "$d" src/dev/warage/padcast/{Rtmp,AacStream,Avc,VideoLayout,VideoDrain,LanSelection,PcmQueue,ReceiverWorker}.java \
+  tests/AacStreamTest.java tests/LayoutTest.java tests/Receive.java tests/AvcTest.java tests/StartupTest.java \
   tests/LanSelectionTest.java tests/PcmQueueTest.java tests/ReceiverWorkerTest.java
 java -cp "$d" dev.warage.padcast.ReceiverWorkerTest
+java -cp "$d" dev.warage.padcast.AacStreamTest
 java -cp "$d" dev.warage.padcast.PcmQueueTest
 java -cp "$d" dev.warage.padcast.LanSelectionTest
 java -cp "$d" dev.warage.padcast.StartupTest

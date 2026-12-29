@@ -20,7 +20,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   private final Events events;
   private MediaCodec video, audio;
   private AudioTrack sound;
-  private byte[] audioConfig;
+  private final AacStream aac = new AacStream();
   private final PcmQueue samples = new PcmQueue(this::writeSound);
   private long retrySoundAt;
   private Avc avc;
@@ -73,23 +73,22 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     releaseTrack();
   }
 
-  private void stopSound() {
-    resetSound();
-    audioConfig = null;
-  }
-
   private void releaseTrack() {
-    if (sound != null) {
-      sound.release();
-      sound = null;
-    }
+    AudioTrack track = sound;
+    sound = null;
+    if (track != null)
+      try {
+        track.release();
+      } catch (IllegalStateException alreadyClosed) {
+        // A lost output route must not interrupt video.
+      }
   }
 
   public void close() {
     release(video);
     video = null;
     videoDrain.reset();
-    stopSound();
+    resetSound();
   }
 
   private void configureVideo(Avc next) throws IOException {
@@ -132,23 +131,18 @@ final class Player implements Rtmp.Sink, AutoCloseable {
         int offset = (b[2] << 16) | ((b[3] & 255) << 8) | (b[4] & 255);
         waitKey = !feedVideo(b, (ms + offset) * 1000, keyFrame);
       }
-    } else if (b.length >= 4 && ((b[0] & 255) >> 4) == 10) {
-      try {
-        if (b[1] == 0) {
-          if (b.length > 128) {
-            stopSound();
-            return;
-          }
-          byte[] config = Arrays.copyOfRange(b, 2, b.length);
-          if (Arrays.equals(config, audioConfig)) return;
-          stopSound();
-          audioConfig = config;
-        } else if (audioConfig != null && b[1] == 1 && samples.audible()) {
+    } else if (b.length >= 2 && ((b[0] & 255) >> 4) == 10) {
+      if (b[1] == 0) {
+        if (aac.configure(b)) resetSound();
+      } else if (b[1] == 1 && b.length >= 4 && samples.audible() && aac.ready(System.nanoTime())) {
+        try {
           if (audio == null) startAudio();
           feedAudio(b, ms * 1000);
+        } catch (IOException | RuntimeException unavailable) {
+          // Some senders publish their AAC header only once. Retry on fresh data, never sleep.
+          resetSound();
+          aac.failed(System.nanoTime());
         }
-      } catch (IOException | RuntimeException e) {
-        stopSound();
       }
     }
     long now = System.nanoTime(), duration = now - last;
@@ -185,14 +179,8 @@ final class Player implements Rtmp.Sink, AutoCloseable {
 
   // Keep the latest AAC header across mute, but never reuse pre-mute decoder output.
   private void startAudio() throws IOException {
-    int rate = (audioConfig[0] & 7) * 2 + ((audioConfig[1] & 128) >> 7);
-    int channels = (audioConfig[1] & 120) >> 3;
-    int[] hz = {
-      96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350
-    };
-    if (rate >= hz.length || channels < 1 || channels > 2) throw new IOException("AAC format");
-    MediaFormat f = MediaFormat.createAudioFormat("audio/mp4a-latm", hz[rate], channels);
-    f.setByteBuffer("csd-0", ByteBuffer.wrap(audioConfig));
+    MediaFormat f = MediaFormat.createAudioFormat("audio/mp4a-latm", aac.rate, aac.channels);
+    f.setByteBuffer("csd-0", aac.codecData());
     audio = MediaCodec.createDecoderByType("audio/mp4a-latm");
     audio.configure(f, null, null, 0);
     audio.start();
