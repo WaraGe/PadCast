@@ -53,8 +53,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     Map<InetAddress, Long> current = addresses();
     if (sessions.active()) {
       if (!binding.isCurrent(current)) stop("networkChanged");
-    } else if (tab == 0 && lan.changed(current)) {
-      home();
+    } else if (tab == 0 && homeViews != null && homeViews.lanCard != null && lan.changed(current)) {
+      homeViews.lanCard.update(current);
     }
   }
 
@@ -410,7 +410,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private void start() {
-    if (sessions.active() || isFinishing() || isDestroyed()) return;
+    if (!started || air || tab != 0 || sessions.active() || isFinishing() || isDestroyed()) return;
     if (!ready) {
       toast(t("잠시 후 다시 시도하세요", "Try again shortly"));
       return;
@@ -418,8 +418,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     Map<InetAddress, Long> ips = addresses();
     binding = lan.forStart(ips);
     if (binding == null) {
-      state = ips.isEmpty() ? "wifi" : "networkChanged";
-      home();
+      // Never bind a replacement address on a tap meant for the previous network.
+      homeViews.lanCard.update(ips);
+      if (!ips.isEmpty()) toast(t("네트워크가 변경되었습니다. 주소를 확인하세요.", "Network changed. Check the address."));
       return;
     }
     key = String.format(Locale.US, "%08d", random.nextInt(100000000));
@@ -549,8 +550,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return t("네트워크 변경 · 수신을 다시 시작하세요", "Network changed · restart receiver");
       case "noVideo":
         return t("송신 앱에서 영상을 켜세요", "Enable video on the sender");
-      case "wifi":
-        return t("Wi-Fi에 먼저 연결하세요", "Connect to Wi-Fi first");
       case "bind":
         return t("1935 포트를 열 수 없어요", "Cannot open port 1935");
       case "starting":
@@ -599,6 +598,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private void mode(boolean useAir) {
+    if (sessions.active()) return;
     air = useAir;
     prefs.edit().putBoolean("air", air).apply();
     home();
@@ -667,36 +667,77 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     return digits;
   }
 
+  // Keep the card attached when Wi-Fi or Ethernet changes, including during keyboard navigation.
+  private final class LanCard {
+    final TextView address = text("", 14, LIGHT, true);
+    final TextView action;
+    boolean available;
+
+    LanCard(LinearLayout left) {
+      address.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+      address.setMinHeight(dp(48));
+      address.setGravity(Gravity.CENTER_VERTICAL);
+      pad(address, 8, 4);
+      left.addView(address);
+      gap(left, 16);
+      action =
+          button(
+              "",
+              true,
+              v -> {
+                if (!v.isAttachedToWindow()) return;
+                if (available) start();
+                else {
+                  update(addresses());
+                  if (!available) toast(t("사용 가능한 LAN 주소가 없습니다.", "No LAN address available."));
+                }
+              });
+      left.addView(action);
+      update(addresses());
+    }
+
+    void update(Map<InetAddress, Long> current) {
+      InetAddress selected = lan.display(current);
+      boolean multiple = current.size() > 1;
+      available = selected != null;
+      String label =
+          available
+              ? "LAN    " + selected.getHostAddress()
+              : t("사용 가능한 LAN 주소 없음", "No LAN address available");
+      if (multiple) label += t("   ·   주소 변경", "   ·   Change address");
+      if (!label.contentEquals(address.getText())) address.setText(label);
+      String buttonLabel =
+          available ? t("수신 시작", "Start receiver") : t("다시 확인", "Check again");
+      if (!buttonLabel.contentEquals(action.getText())) action.setText(buttonLabel);
+      if (multiple == address.isClickable()) return;
+      if (multiple) {
+        textAction(address, LIGHT);
+        address.setOnClickListener(
+            v -> {
+              if (!v.isAttachedToWindow()) return;
+              Map<InetAddress, Long> latest = addresses();
+              lan.next(latest);
+              update(latest);
+            });
+      } else {
+        if (address.hasFocus()) action.requestFocus();
+        address.setOnClickListener(null);
+        address.setClickable(false);
+        address.setFocusable(false);
+        address.setAccessibilityDelegate(null);
+      }
+    }
+  }
+
   private void rtmpCards(LinearLayout left, LinearLayout right) {
     if (!sessions.active()) {
-      Map<InetAddress, Long> ips = addresses();
-      InetAddress selected = lan.display(ips);
-      if (selected != null && state.equals("wifi")) state = "idle";
       feature(
           left,
           state.equals("idle") ? t("RTMP 화면 수신", "Receive an RTMP stream") : status(),
           t(
-              "아이폰과 태블릿을 같은 Wi-Fi에 연결하세요.",
-              "Connect both devices to the same Wi-Fi. Use a screen sender on your iPhone."));
-      if (selected != null) {
-        TextView ip = text("LAN    " + selected.getHostAddress(), 14, LIGHT, true);
-        if (ips.size() > 1) {
-          String change = t("   ·   주소 변경", "   ·   Change address");
-          ip.setText(ip.getText() + change);
-          textAction(ip, LIGHT);
-          ip.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-          ip.setOnClickListener(
-              v -> {
-                if (!v.isAttachedToWindow()) return;
-                InetAddress next = lan.next(addresses());
-                if (next == null) home();
-                else ip.setText("LAN    " + next.getHostAddress() + change);
-              });
-        }
-        left.addView(ip);
-        gap(left, 16);
-      }
-      left.addView(button(t("수신 시작", "Start receiver"), true, v -> start()));
+              "아이폰과 태블릿을 같은 네트워크에 연결하세요.",
+              "Connect both devices to the same network. Use a screen sender on your iPhone."));
+      homeViews.lanCard = new LanCard(left);
     } else if (state.equals("starting")) {
       left.addView(text(status(), 22, Color.WHITE, true));
       gap(left, 24);
@@ -768,6 +809,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     final LinearLayout body = new CappedLinearLayout(MainActivity.this, 960);
     final LinearLayout bar = box(true), content = box(false);
     LinearLayout columns, left, right;
+    LanCard lanCard;
 
     @Override
     void apply(boolean wide, boolean shortWindow) {
