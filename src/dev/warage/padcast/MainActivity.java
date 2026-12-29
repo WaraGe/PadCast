@@ -39,6 +39,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private final LanSelection lan = new LanSelection();
   private final Map<String, Boolean> guideExpanded = new HashMap<>();
   private final Runnable checkNetwork = this::refreshNetwork;
+  private boolean started;
 
   private void refreshNetwork() {
     if (isFinishing() || air) return;
@@ -57,6 +58,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   @Override
   protected void onStart() {
     super.onStart();
+    started = true;
     watchNetwork();
   }
 
@@ -510,7 +512,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private void stop(String reason) {
-    if (qrDialog != null) qrDialog.dismiss();
+    dismissHomeDialog();
     seq++;
     if (isInPictureInPictureMode() && !isFinishing()) finish();
     sessions.stop();
@@ -974,31 +976,49 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     ((LinearLayout.LayoutParams) navigation.getLayoutParams()).setMargins(dp(8), 0, dp(8), 0);
   }
 
-  private void styleDialog(AlertDialog dialog) {
+  private AlertDialog homeDialog;
+
+  private boolean canShowHomeDialog() {
+    return started
+        && !playing
+        && !isFinishing()
+        && !isDestroyed()
+        && (homeDialog == null || !homeDialog.isShowing());
+  }
+
+  private void dismissHomeDialog() {
+    AlertDialog dialog = homeDialog;
+    homeDialog = null;
+    if (dialog != null) dialog.dismiss();
+  }
+
+  private void showHomeDialog(AlertDialog.Builder builder) {
+    AlertDialog dialog = builder.setPositiveButton(android.R.string.ok, null).create();
+    dialog.setOnDismissListener(
+        closed -> {
+          // A previous dialog's callback can arrive after its replacement has opened.
+          if (homeDialog == closed) homeDialog = null;
+        });
     Window window = dialog.getWindow();
     if (window != null)
       window.setBackgroundDrawable(new InsetDrawable(Glass.panel(this, Glass.OUTER), dp(16)));
+    dialog.show();
+    homeDialog = dialog;
   }
 
   private void license() {
+    if (!canShowHomeDialog()) return;
     try (java.io.InputStream in = getAssets().open("ZXING-LICENSE.txt");
         Scanner s = new Scanner(in, "UTF-8")) {
-      AlertDialog dialog =
-          new AlertDialog.Builder(this)
-              .setTitle("ZXing")
-              .setMessage(s.useDelimiter("\\A").next())
-              .setPositiveButton(android.R.string.ok, null)
-              .show();
-      styleDialog(dialog);
+      showHomeDialog(
+          new AlertDialog.Builder(this).setTitle("ZXing").setMessage(s.useDelimiter("\\A").next()));
     } catch (Exception e) {
       toast("Apache License 2.0");
     }
   }
 
-  private AlertDialog qrDialog;
-
   private void qr() {
-    if (!listening()) return;
+    if (!listening() || !canShowHomeDialog()) return;
     try {
       BitMatrix code =
           new com.google.zxing.qrcode.QRCodeWriter().encode(url(), BarcodeFormat.QR_CODE, 512, 512);
@@ -1010,15 +1030,31 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       ImageView iv = new ImageView(this);
       iv.setImageBitmap(b);
       iv.setAdjustViewBounds(true);
-      iv.setMaxHeight(dp(290));
-      qrDialog =
+      iv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+      // Keep the entire code in view in split screen. The selectable URL can scroll below it.
+      ScrollView scroll =
+          new ScrollView(this) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+              int cap = dp(290);
+              if (MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED)
+                cap = Math.min(cap, MeasureSpec.getSize(heightSpec));
+              if (iv.getMaxHeight() != cap) iv.setMaxHeight(cap);
+              super.onMeasure(widthSpec, heightSpec);
+            }
+          };
+      LinearLayout content = box(false);
+      pad(content, 16, 0);
+      content.addView(iv, lp(-1, -2));
+      TextView address = text(withStreamKey(serverUrl() + "/", false), 15, INK, false);
+      address.setTextIsSelectable(true);
+      pad(address, 0, 8);
+      content.addView(address);
+      scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+      showHomeDialog(
           new AlertDialog.Builder(this)
               .setTitle(t("RTMP 주소 · 텍스트 QR", "RTMP URL · text QR"))
-              .setMessage(withStreamKey(serverUrl() + "/", false))
-              .setView(iv)
-              .setPositiveButton(android.R.string.ok, null)
-              .show();
-      styleDialog(qrDialog);
+              .setView(scroll));
     } catch (Exception e) {
       toast(t("주소를 직접 입력하세요", "Enter the address manually"));
     }
@@ -1161,11 +1197,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private void playerScreen() {
+    dismissHomeDialog();
     if (isInPictureInPictureMode()) {
       fit();
       return;
     }
-    if (qrDialog != null) qrDialog.dismiss();
     receiverStatus = null;
     homeViews = null;
     screen.removeAllViews();
@@ -1270,8 +1306,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   @Override
   protected void onStop() {
+    started = false;
     unwatchNetwork();
-    if (qrDialog != null) qrDialog.dismiss();
+    dismissHomeDialog();
     if (sessions.active()) stop("idle");
     super.onStop();
   }
