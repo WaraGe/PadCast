@@ -41,6 +41,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private final Map<String, Boolean> guideExpanded = new HashMap<>();
   private final NetworkChecks networkChecks =
       new NetworkChecks(handler::postDelayed, handler::removeCallbacks, this::refreshNetwork);
+  // A transient ConnectivityManager failure can return only part of the interface list.
+  // Never interpret that partial snapshot as proof that an active binding disappeared.
+  private boolean networkScanIncomplete;
   private boolean started;
 
   private void updateNetworkChecks() {
@@ -51,6 +54,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private void refreshNetwork() {
     if (!started || isFinishing() || air) return;
     Map<InetAddress, Long> current = addresses();
+    if (networkScanIncomplete) {
+      networkChecks.retry();
+      return;
+    }
     if (sessions.active()) {
       if (!binding.isCurrent(current)) stop("networkChanged");
     } else if (tab == 0 && homeViews != null && homeViews.lanCard != null && lan.changed(current)) {
@@ -330,12 +337,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   private Map<InetAddress, Long> addresses() {
     Map<InetAddress, Long> networks = new LinkedHashMap<>();
+    networkScanIncomplete = false;
     ConnectivityManager cm;
     Network[] candidates;
     try {
       cm = getSystemService(ConnectivityManager.class);
       candidates = cm.getAllNetworks();
     } catch (RuntimeException unavailable) {
+      networkScanIncomplete = true;
       networkChecks.retry();
       return networks;
     }
@@ -354,6 +363,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
           }
       } catch (RuntimeException unavailable) {
         // A disappearing interface must not hide a healthy connection later in the list.
+        networkScanIncomplete = true;
         networkChecks.retry();
       }
     }
@@ -426,6 +436,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       return;
     }
     Map<InetAddress, Long> ips = addresses();
+    if (networkScanIncomplete) {
+      networkChecks.retry();
+      toast(t("네트워크를 확인하는 중입니다.", "Checking network. Try again shortly."));
+      return;
+    }
     binding = lan.forStart(ips);
     if (binding == null) {
       // Never bind a replacement address on a tap meant for the previous network.
