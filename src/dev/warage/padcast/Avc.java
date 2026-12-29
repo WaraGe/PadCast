@@ -16,6 +16,13 @@ public final class Avc {
     return new IOException("AVC");
   }
 
+  // FLV carries a signed 24-bit composition offset in milliseconds, relative to decode time.
+  public static long presentationTimeUs(byte[] data, long decodeTimeMs) throws IOException {
+    if (data.length < 5) throw invalid();
+    int offset = (data[2] << 16) | ((data[3] & 255) << 8) | (data[4] & 255);
+    return (decodeTimeMs + offset) * 1000L;
+  }
+
   private static byte[] nal(ByteBuffer b) throws IOException {
     int n = b.getShort() & 65535;
     if (n < 1 || n > b.remaining()) throw invalid();

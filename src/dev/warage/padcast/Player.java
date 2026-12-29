@@ -128,8 +128,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
           Avc next = avc.configForKeyFrame(b);
           if (next != avc) configureVideo(next);
         }
-        int offset = (b[2] << 16) | ((b[3] & 255) << 8) | (b[4] & 255);
-        waitKey = !feedVideo(b, (ms + offset) * 1000, keyFrame);
+        waitKey = !feedVideo(b, Avc.presentationTimeUs(b, ms), keyFrame);
       }
     } else if (b.length >= 2 && ((b[0] & 255) >> 4) == 10) {
       if (b[1] == 0) {

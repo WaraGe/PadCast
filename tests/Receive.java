@@ -8,10 +8,11 @@ public class Receive implements Rtmp.Sink {
   Avc config;
   int frames, audio;
   private final AacStream aac = new AacStream();
-  private final int hz, channels;
-  private long firstAudioMs;
+  private final int expectedFrames, hz, channels;
+  private long firstAudioMs, firstVideoUs;
 
-  private Receive(int hz, int channels) {
+  private Receive(int expectedFrames, int hz, int channels) {
+    this.expectedFrames = expectedFrames;
     this.hz = hz;
     this.channels = channels;
   }
@@ -48,6 +49,12 @@ public class Receive implements Rtmp.Sink {
       file.write(config.sps);
       file.write(config.pps);
     } else if (b[1] == 1) {
+      // This two-second test source has a fixed frame rate and no B-frame reordering.
+      long pts = Avc.presentationTimeUs(b, ms);
+      if (frames == 0) firstVideoUs = pts;
+      long expected = firstVideoUs + frames * 2_000_000L / expectedFrames;
+      if (Math.abs(pts - expected) > 2000)
+        throw new AssertionError("Video frame " + frames + " expected at " + expected + " us, got " + pts);
       file.write(config.frame(b));
       frames++;
     }
@@ -56,7 +63,8 @@ public class Receive implements Rtmp.Sink {
   FileOutputStream file;
 
   public static void main(String[] args) throws Exception {
-    Receive r = new Receive(Integer.parseInt(args[2]), Integer.parseInt(args[3]));
+    Receive r =
+        new Receive(Integer.parseInt(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
     try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
         FileOutputStream f = new FileOutputStream(args[0])) {
       r.file = f;
@@ -74,12 +82,16 @@ public class Receive implements Rtmp.Sink {
           if (i != 0 || !"KEY".equals(e.getMessage())) throw e;
           System.out.println("REJECT");
         }
-      if (r.frames != Integer.parseInt(args[1])) throw new AssertionError("Video frames: " + r.frames);
+      if (r.frames != r.expectedFrames) throw new AssertionError("Video frames: " + r.frames);
       // Two seconds of audio, plus at most one encoder priming packet and final padding.
       int packets = (2 * r.hz + AAC_SAMPLES - 1) / AAC_SAMPLES;
       if (r.audio < packets || r.audio > packets + 1)
         throw new AssertionError(
             "Expected " + packets + " or " + (packets + 1) + " AAC packets, got " + r.audio);
+      // Either track may start first. Allow one AAC priming packet and FLV rounding.
+      long skewUs = r.firstVideoUs - r.firstAudioMs * 1000L;
+      if (Math.abs(skewUs) > AAC_SAMPLES * 1_000_000L / r.hz + 2000)
+        throw new AssertionError("Unexpected initial video/audio offset: " + skewUs + " us");
       System.out.println("PASS " + r.frames + " frames, " + r.audio + " AAC packets");
     }
   }

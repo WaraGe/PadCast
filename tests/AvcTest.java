@@ -82,7 +82,27 @@ public final class AvcTest {
       throw new AssertionError("Large key frame corrupted");
   }
 
+  private static void checkPresentationTime() throws IOException {
+    byte[] packet = {39, 1, 0, 0, 0};
+    for (int offset : new int[] {-8388608, -257, -33, -1, 0, 33, 255, 65536, 8388607}) {
+      packet[2] = (byte) (offset >> 16);
+      packet[3] = (byte) (offset >> 8);
+      packet[4] = (byte) offset;
+      for (long timestamp : new long[] {0, 1000, 0xffffffffL}) {
+        long actual = Avc.presentationTimeUs(packet, timestamp);
+        if (actual != (timestamp + offset) * 1000L)
+          throw new AssertionError("Incorrect AVC timestamp " + timestamp + " + " + offset);
+      }
+    }
+    try {
+      Avc.presentationTimeUs(Arrays.copyOf(packet, 4), 0);
+      throw new AssertionError("Incomplete composition offset accepted");
+    } catch (IOException expected) {
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    checkPresentationTime();
     // AVC sequence header, SPS and PPS from a synthetic baseline frame.
     byte[] header = Base64.getDecoder().decode(args[0]);
     Avc a = new Avc(header);
