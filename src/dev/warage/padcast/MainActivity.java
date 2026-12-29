@@ -725,14 +725,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     screen.setClickable(true);
     root.setBackgroundColor(0xfff1f5fb);
     screen.setBackgroundColor(0xfff1f5fb);
-    int width = getResources().getConfiguration().screenWidthDp;
-    boolean wide = width >= 720;
-    LinearLayout body = box(false);
-    screen.addView(
-        body, new FrameLayout.LayoutParams(width > 980 ? dp(960) : -1, -1, Gravity.CENTER));
-    pad(body, wide ? 16 : 8, 16);
+    Configuration config = getResources().getConfiguration();
+    boolean wide = config.screenWidthDp >= 720;
+    boolean shortWindow = config.screenHeightDp <= 360;
+    LinearLayout body = new CappedLinearLayout(this, 960);
+    body.setOrientation(LinearLayout.VERTICAL);
+    screen.addView(body, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+    pad(body, wide ? 16 : 8, shortWindow ? 8 : 16);
     LinearLayout bar = box(true);
-    pad(bar, 8, 0);
+    if (!shortWindow) pad(bar, 8, 0);
     bar.addView(logo(40));
     gap(bar, 16);
     String heading = tab == 0 ? "PadCast" : tab == 1 ? t("사용법", "Guide") : t("설정", "Settings");
@@ -748,12 +749,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       badge.setBackground(shape(0xffdee8fa, 16, 0));
       bar.addView(badge);
     }
-    body.addView(bar);
-    gap(body, 8);
+    // In a shallow split window the fixed header and tabs can consume the entire viewport.
+    LinearLayout content = box(false);
+    LinearLayout headerParent = shortWindow ? content : body;
+    headerParent.addView(bar);
+    gap(headerParent, 8);
     ScrollView scroll = new ScrollView(this);
     scroll.setVerticalScrollBarEnabled(false);
     body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-    LinearLayout content = box(false);
     content.setClipChildren(false);
     pad(content, 8, 8);
     content.setClipToPadding(false);
@@ -765,7 +768,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
           connectionModes =
               new GlassTabs(
                   this, new String[] {"AirPlay", "RTMP"}, air ? 0 : 1, false, i -> mode(i == 0));
-        connectionModes.attach(content, air ? 0 : 1, 420);
+        connectionModes.attach(content, air ? 0 : 1);
         gap(content, 24);
       }
       LinearLayout layout = box(wide);
@@ -909,7 +912,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 home();
               });
     }
-    navigation.attach(body, tab, 440);
+    navigation.attach(body, tab);
     ((LinearLayout.LayoutParams) navigation.getLayoutParams()).setMargins(dp(8), 0, dp(8), 0);
   }
 

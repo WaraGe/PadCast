@@ -11,7 +11,7 @@ import android.widget.*;
 import java.util.function.IntConsumer;
 
 /** A single sliding lens behind individually focusable menu items. */
-final class GlassTabs extends LinearLayout {
+final class GlassTabs extends CappedLinearLayout {
   private final float d;
   private final IntConsumer action;
   private final int slop;
@@ -28,7 +28,7 @@ final class GlassTabs extends LinearLayout {
   private final Paint reflection = new Paint(Paint.ANTI_ALIAS_FLAG);
 
   GlassTabs(Context context, String[] labels, int initial, boolean icons, IntConsumer action) {
-    super(context);
+    super(context, icons ? 440 : 420);
     this.action = action;
     d = getResources().getDisplayMetrics().density;
     slop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -78,18 +78,14 @@ final class GlassTabs extends LinearLayout {
     return Math.round(d * value);
   }
 
-  void attach(LinearLayout parent, int index, int maxWidth) {
+  void attach(LinearLayout parent, int index) {
     if (getParent() != null) ((ViewGroup) getParent()).removeView(this);
     if (selected != index) {
       selected = index;
       colors();
       animateTo(index, 0);
     }
-    int available = getResources().getConfiguration().screenWidthDp;
-    LayoutParams params =
-        new LayoutParams(
-            available >= maxWidth + 64 ? dp(maxWidth) : LayoutParams.MATCH_PARENT,
-            LayoutParams.WRAP_CONTENT);
+    LayoutParams params = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
     params.gravity = Gravity.CENTER_HORIZONTAL;
     parent.addView(this, params);
   }
