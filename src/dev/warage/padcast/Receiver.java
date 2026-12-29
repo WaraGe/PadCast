@@ -4,7 +4,7 @@ import android.view.Surface;
 import java.io.*;
 import java.net.*;
 
-final class Receiver extends Thread {
+final class Receiver implements ReceiverWorker.Session {
   private final InetAddress address;
   private final String key;
   private final Surface surface;
@@ -16,7 +16,6 @@ final class Receiver extends Thread {
 
   Receiver(
       InetAddress address, String key, Surface surface, boolean muted, Player.Events listener) {
-    super("PadCast LAN");
     this.address = address;
     this.key = key;
     this.surface = surface;
@@ -24,13 +23,15 @@ final class Receiver extends Thread {
     events = listener;
   }
 
-  void mute(boolean value) {
+  @Override
+  public void mute(boolean value) {
     muted = value;
     Player p = player;
     if (p != null) p.muted = value;
   }
 
-  void shutdown() {
+  @Override
+  public void shutdown() {
     stopped = true;
     close(server);
     close(peer);
@@ -44,6 +45,7 @@ final class Receiver extends Thread {
       }
   }
 
+  @Override
   public void run() {
     boolean listening = false;
     try (ServerSocket s = new ServerSocket()) {

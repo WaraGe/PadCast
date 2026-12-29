@@ -30,7 +30,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private int consumedControlKey = KeyEvent.KEYCODE_UNKNOWN;
   private TextView stats, mute;
   private SharedPreferences prefs;
-  private Receiver receiver;
+  private final ReceiverWorker sessions = new ReceiverWorker();
   private InetAddress address;
   private ConnectivityManager.NetworkCallback networkWatcher;
   private final LanSelection lan = new LanSelection();
@@ -40,7 +40,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private void refreshNetwork() {
     if (networkWatcher == null || isFinishing() || air) return;
     java.util.List<InetAddress> current = addresses();
-    if (receiver != null) {
+    if (sessions.active()) {
       if (!current.contains(address)) stop("networkChanged");
     } else if (tab == 0 && lan.changed(current)) {
       home();
@@ -340,8 +340,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     return serverUrl() + "/" + key;
   }
 
+  private boolean listening() {
+    return sessions.active() && !state.equals("starting");
+  }
+
   private View connectionFields() {
-    if (receiver == null)
+    if (state.equals("starting")) return text(status(), 14, SOFT, false);
+    if (!sessions.active())
       return text(
           t("수신을 시작하면 서버 주소와 키가 여기에 표시됩니다.", "Start the receiver to see both fields."),
           14,
@@ -359,7 +364,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             t("서버 주소 복사", "Copy server URL"),
             false,
             v -> {
-              if (receiver != null) copy(serverUrl());
+              if (listening()) copy(serverUrl());
             }));
     gap(row, 8);
     fill(
@@ -368,13 +373,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             t("키 복사", "Copy key"),
             false,
             v -> {
-              if (receiver != null) copy(key);
+              if (listening()) copy(key);
             }));
     fields.addView(row);
     return fields;
   }
 
   private void start() {
+    if (sessions.active() || isFinishing() || isDestroyed()) return;
     if (!ready) {
       toast(t("잠시 후 다시 시도하세요", "Try again shortly"));
       return;
@@ -391,7 +397,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     state = "starting";
     tab = 0;
     detail = "";
-    receiver =
+    Receiver receiver =
         new Receiver(
             address,
             key,
@@ -427,7 +433,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         detail = "";
                       }
                       // A sender retry only changes the receiver card. Keep guide and settings focus.
-                      if (tab == 0) home();
+                      if (tab == 0 || s.equals("ready")) home();
                     });
               }
 
@@ -459,7 +465,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     });
               }
             });
-    receiver.start();
+    sessions.start(receiver);
+    handler.removeCallbacks(checkNetwork);
     handler.postDelayed(checkNetwork, 800);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     home();
@@ -469,8 +476,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     if (qrDialog != null) qrDialog.dismiss();
     seq++;
     if (isInPictureInPictureMode() && !isFinishing()) finish();
-    if (receiver != null) receiver.shutdown();
-    receiver = null;
+    sessions.stop();
     playing = false;
     key = null;
     detail = "";
@@ -605,7 +611,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   }
 
   private void rtmpCards(LinearLayout left, LinearLayout right) {
-    if (receiver == null) {
+    if (!sessions.active()) {
       java.util.List<InetAddress> ips = addresses();
       InetAddress selected = lan.display(ips);
       if (selected != null && state.equals("wifi")) state = "idle";
@@ -632,6 +638,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         gap(left, 16);
       }
       left.addView(button(t("수신 시작", "Start receiver"), true, v -> start()));
+    } else if (state.equals("starting")) {
+      left.addView(text(status(), 22, Color.WHITE, true));
+      gap(left, 24);
+      left.addView(button(t("취소", "Cancel"), false, v -> stop("idle")));
     } else {
       left.addView(text(status(), 22, Color.WHITE, true));
       gap(left, 24);
@@ -649,7 +659,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       left.addView(u);
       gap(left, 24);
       LinearLayout actions = box(true);
-      fill(actions, button(t("주소 복사", "Copy URL"), true, v -> copy(url())));
+      fill(
+          actions,
+          button(
+              t("주소 복사", "Copy URL"),
+              true,
+              v -> {
+                if (listening()) copy(url());
+              }));
       gap(actions, 8);
       fill(actions, button(t("QR 보기", "Show QR"), false, v -> qr()));
       left.addView(actions);
@@ -720,10 +737,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     gap(bar, 16);
     String heading = tab == 0 ? "PadCast" : tab == 1 ? t("사용법", "Guide") : t("설정", "Settings");
     fill(bar, text(heading, 24, INK, true));
-    if (tab == 1 || receiver != null) {
+    if (tab == 1 || sessions.active()) {
       TextView badge =
           text(
-              air ? "AirPlay" : receiver == null ? "RTMP" : t("수신 중", "RTMP on"), 13, ACCENT, true);
+              air ? "AirPlay" : listening() ? t("수신 중", "RTMP on") : "RTMP",
+              13,
+              ACCENT,
+              true);
       pad(badge, 16, 8);
       badge.setBackground(shape(0xffdee8fa, 16, 0));
       bar.addView(badge);
@@ -740,7 +760,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     scroll.setClipChildren(false);
     scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
     if (tab == 0) {
-      if (receiver == null) {
+      if (!sessions.active()) {
         if (connectionModes == null)
           connectionModes =
               new GlassTabs(
@@ -917,7 +937,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private AlertDialog qrDialog;
 
   private void qr() {
-    if (receiver == null) return;
+    if (!listening()) return;
     try {
       BitMatrix code =
           new com.google.zxing.qrcode.QRCodeWriter().encode(url(), BarcodeFormat.QR_CODE, 512, 512);
@@ -969,7 +989,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   private void setMute(boolean value) {
     muted = value;
     prefs.edit().putBoolean("muted", value).apply();
-    if (receiver != null) receiver.mute(value);
+    sessions.mute(value);
   }
 
   private void setCrop(boolean on) {
@@ -1172,7 +1192,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     if (!playing && tab != 0) {
       tab = 0;
       home();
-    } else if (receiver != null) stop("idle");
+    } else if (sessions.active()) stop("idle");
     else super.onBackPressed();
   }
 
@@ -1187,8 +1207,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
   protected void onStop() {
     unwatchNetwork();
     if (qrDialog != null) qrDialog.dismiss();
-    if (receiver != null) stop("idle");
+    if (sessions.active()) stop("idle");
     super.onStop();
+  }
+
+  @Override
+  protected void onDestroy() {
+    seq++;
+    sessions.close();
+    handler.removeCallbacksAndMessages(null);
+    super.onDestroy();
   }
 
   public void surfaceCreated(SurfaceHolder h) {
@@ -1199,6 +1227,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
   public void surfaceDestroyed(SurfaceHolder h) {
     ready = false;
-    if (receiver != null) stop("idle");
+    if (sessions.active()) stop("idle");
   }
 }
