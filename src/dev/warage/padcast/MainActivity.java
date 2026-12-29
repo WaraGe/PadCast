@@ -651,6 +651,27 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             "Stop mirroring on your iPhone, then turn off the receiver on the tablet."));
   }
 
+  private TextView streamKeyLabel() {
+    TextView digits = text(withStreamKey("", true), 32, Color.WHITE, true);
+    digits.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+    digits.setTextDirection(View.TEXT_DIRECTION_LTR);
+    digits.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+    // Measure once at the requested font size so widening a pane always restores it.
+    float preferred = digits.getTextSize();
+    Paint paint = digits.getPaint();
+    String value = digits.getText().toString();
+    float line = paint.measureText(value);
+    float group = Math.max(paint.measureText(value, 0, 4), paint.measureText(value, 5, 9));
+    digits.addOnLayoutChangeListener(
+        (v, l, t, r, b, ol, ot, or, ob) -> {
+          if (r - l == or - ol) return;
+          int width = r - l - digits.getTotalPaddingLeft() - digits.getTotalPaddingRight();
+          float size = HomeLayout.keyTextSize(width - dp(2), preferred, line, group);
+          digits.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size);
+        });
+    return digits;
+  }
+
   private void rtmpCards(LinearLayout left, LinearLayout right) {
     if (!sessions.active()) {
       Map<InetAddress, Long> ips = addresses();
@@ -692,12 +713,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       gap(left, 24);
       left.addView(text(t("스트림 키", "Stream key"), 14, LIGHT, true));
       gap(left, 8);
-      TextView digits = text(withStreamKey("", true), 32, Color.WHITE, true);
-      digits.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-      digits.setSingleLine();
-      digits.setAutoSizeTextTypeUniformWithConfiguration(
-          14, 32, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-      left.addView(digits);
+      left.addView(streamKeyLabel());
       gap(left, 8);
       TextView u = text(withStreamKey(serverUrl() + "/", false), 14, LIGHT, false);
       u.setTextIsSelectable(true);
