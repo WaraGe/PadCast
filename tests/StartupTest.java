@@ -357,7 +357,29 @@ public final class StartupTest {
     }
   }
 
+  private static void checkDecoderReplacement() {
+    VideoDrain drain = new VideoDrain();
+    long now = 0;
+    for (int i = 0; i < 4; i++) {
+      drain.reset();
+      if (drain.shouldPoll(now)) throw new AssertionError("Stale pending frames");
+      drain.queued(now);
+      if (!drain.shouldPoll(now + 750_000_000L) || drain.shouldPoll(now + 15_000_000_000L))
+        throw new AssertionError("First output budget for decoder " + i);
+      drain.rendered();
+      now += 750_000_000L;
+      if (drain.shouldPoll(now)) throw new AssertionError("Empty decoder still polled");
+      drain.queued(now);
+      drain.queued(now);
+      drain.rendered();
+      if (!drain.shouldPoll(now) || drain.shouldPoll(now + 500_000_000L))
+        throw new AssertionError("Retained frame budget");
+      now += 100_000_000L;
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    checkDecoderReplacement();
     checkSlowTransfer(false);
     checkSlowTransfer(true);
     checkPausedVideo(false);

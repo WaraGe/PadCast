@@ -29,9 +29,8 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   volatile boolean muted;
   private long last, bytes;
   private int frames;
-  private int pendingFrames;
+  private final VideoDrain videoDrain = new VideoDrain();
   private int videoInputSize = 2 * 1024 * 1024;
-  private long lastVideoInput;
 
   Player(Surface surface, Events listener, boolean mute) {
     display = surface;
@@ -48,8 +47,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   }
 
   public boolean hasPendingVideo() {
-    // A codec can retain a reference frame until more input arrives. Do not poll it forever.
-    return pendingFrames > 0 && (!started || System.nanoTime() - lastVideoInput < 500_000_000L);
+    return videoDrain.shouldPoll(System.nanoTime());
   }
 
   public void drainVideo() {
@@ -83,7 +81,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   public void close() {
     release(video);
     video = null;
-    pendingFrames = 0;
+    videoDrain.reset();
     stopSound();
   }
 
@@ -91,7 +89,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     avc = next;
     release(video);
     video = null;
-    pendingFrames = 0;
+    videoDrain.reset();
     waitKey = true;
     MediaFormat f = MediaFormat.createVideoFormat("video/avc", avc.width, avc.height);
     f.setByteBuffer("csd-0", ByteBuffer.wrap(avc.sps));
@@ -178,8 +176,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
         continue;
       }
       video.queueInputBuffer(slot, 0, size, pts, 0);
-      pendingFrames++;
-      lastVideoInput = System.nanoTime();
+      videoDrain.queued(System.nanoTime());
       drainVideo();
       return true;
     }
@@ -260,7 +257,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
       if (slot < 0) return;
       if (picture) {
         codec.releaseOutputBuffer(slot, true);
-        if (pendingFrames > 0) pendingFrames--;
+        videoDrain.rendered();
         frames++;
         if (!started) {
           started = true;
