@@ -30,6 +30,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
   private long last, bytes;
   private int frames;
   private int pendingFrames;
+  private int videoInputSize = 2 * 1024 * 1024;
   private long lastVideoInput;
 
   Player(Surface surface, Events listener, boolean mute) {
@@ -95,7 +96,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     MediaFormat f = MediaFormat.createVideoFormat("video/avc", avc.width, avc.height);
     f.setByteBuffer("csd-0", ByteBuffer.wrap(avc.sps));
     f.setByteBuffer("csd-1", ByteBuffer.wrap(avc.pps));
-    f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2097152);
+    f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, videoInputSize);
     video = MediaCodec.createDecoderByType("video/avc");
     video.configure(f, display, null, 0);
     video.start();
@@ -123,7 +124,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
           if (next != avc) configureVideo(next);
         }
         int offset = (b[2] << 16) | ((b[3] & 255) << 8) | (b[4] & 255);
-        waitKey = !feed(video, avc.frame(b), 0, (ms + offset) * 1000, true);
+        waitKey = !feedVideo(b, (ms + offset) * 1000, keyFrame);
       }
     } else if (b.length >= 4 && ((b[0] & 255) >> 4) == 10) {
       try {
@@ -146,7 +147,7 @@ final class Player implements Rtmp.Sink, AutoCloseable {
           audio.configure(f, null, null, 0);
           audio.start();
           audioConfig = config;
-        } else if (audio != null && b[1] == 1) feed(audio, b, 2, ms * 1000, false);
+        } else if (audio != null && b[1] == 1) feedAudio(b, ms * 1000);
       } catch (IOException | RuntimeException e) {
         stopSound();
       }
@@ -160,22 +161,41 @@ final class Player implements Rtmp.Sink, AutoCloseable {
     }
   }
 
-  private boolean feed(MediaCodec codec, byte[] data, int skip, long pts, boolean picture)
-      throws IOException {
-    if (!picture) drain(codec, false);
-    int slot = codec.dequeueInputBuffer(18000);
-    if (slot < 0) return false;
-    ByteBuffer dst = codec.getInputBuffer(slot);
-    if (dst == null || dst.capacity() < data.length - skip) throw new IOException("Frame size");
-    dst.clear();
-    dst.put(data, skip, data.length - skip);
-    codec.queueInputBuffer(slot, 0, data.length - skip, pts, 0);
-    if (picture) {
+  private boolean feedVideo(byte[] data, long pts, boolean keyFrame) throws IOException {
+    while (true) {
+      int slot = video.dequeueInputBuffer(18000);
+      if (slot < 0) return false;
+      ByteBuffer dst = video.getInputBuffer(slot);
+      if (dst == null) throw new IOException("Video input unavailable");
+      dst.clear();
+      int size = avc.writeFrame(data, dst);
+      if (size > dst.capacity()) {
+        // Grow at most once per session. A fresh decoder must start with a key frame.
+        if (videoInputSize == Avc.MAX_FRAME_SIZE) throw new IOException("Frame size");
+        videoInputSize = Avc.MAX_FRAME_SIZE;
+        configureVideo(avc);
+        if (!keyFrame) return false;
+        continue;
+      }
+      video.queueInputBuffer(slot, 0, size, pts, 0);
       pendingFrames++;
       lastVideoInput = System.nanoTime();
+      drainVideo();
+      return true;
     }
-    drain(codec, picture);
-    return true;
+  }
+
+  private void feedAudio(byte[] data, long pts) throws IOException {
+    drain(audio, false);
+    int slot = audio.dequeueInputBuffer(18000);
+    if (slot < 0) return;
+    ByteBuffer dst = audio.getInputBuffer(slot);
+    int size = data.length - 2;
+    if (dst == null || dst.capacity() < size) throw new IOException("Audio frame size");
+    dst.clear();
+    dst.put(data, 2, size);
+    audio.queueInputBuffer(slot, 0, size, pts, 0);
+    drain(audio, false);
   }
 
   private void openSound(MediaFormat f) {

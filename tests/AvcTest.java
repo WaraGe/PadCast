@@ -41,10 +41,52 @@ public final class AvcTest {
     }
   }
 
+  private static void checkDirect(Avc avc, int prefix) throws IOException {
+    byte[] frame = keyFrame(prefix, new byte[] {6, 1}, new byte[] {101, 12, 34});
+    byte[] expected = {0, 0, 0, 1, 6, 1, 0, 0, 0, 1, 101, 12, 34};
+    ByteBuffer codec = ByteBuffer.allocateDirect(32).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    codec.put((byte) 42);
+    codec.limit(expected.length);
+    if (avc.writeFrame(frame, codec) != expected.length || codec.position() != 1 || codec.get(1) != 0)
+      throw new AssertionError("Partial frame in short buffer");
+    codec.limit(expected.length + 1);
+    try {
+      avc.writeFrame(Arrays.copyOf(frame, frame.length - 1), codec);
+      throw new AssertionError("Truncated frame accepted");
+    } catch (IOException expectedFailure) {
+      if (codec.position() != 1) throw new AssertionError("Partial malformed frame");
+    }
+    if (avc.writeFrame(frame, codec) != expected.length || codec.hasRemaining())
+      throw new AssertionError("Incorrect output length");
+    codec.flip();
+    if (codec.get() != 42) throw new AssertionError("Overwrote earlier data");
+    for (byte value : expected)
+      if (codec.get() != value) throw new AssertionError("Wrong Annex B data");
+  }
+
+  private static void checkLargeFrame(Avc avc) throws IOException {
+    int size = 2560 * 1024;
+    byte[] frame = new byte[size + 5];
+    frame[0] = 23;
+    frame[1] = 1;
+    ByteBuffer.wrap(frame).putInt(5, size - 4);
+    frame[9] = 101;
+    frame[frame.length - 1] = 42;
+    ByteBuffer codec = ByteBuffer.allocateDirect(size);
+    codec.limit(2 * 1024 * 1024);
+    if (avc.writeFrame(frame, codec) != size || codec.position() != 0)
+      throw new AssertionError("Incorrect size for key frame retry");
+    codec.clear();
+    if (avc.writeFrame(frame, codec) != size || codec.position() != size
+        || codec.getInt(0) != 1 || codec.get(4) != 101 || codec.get(size - 1) != 42)
+      throw new AssertionError("Large key frame corrupted");
+  }
+
   public static void main(String[] args) throws Exception {
     // AVC sequence header, SPS and PPS from a synthetic baseline frame.
     byte[] header = Base64.getDecoder().decode(args[0]);
     Avc a = new Avc(header);
+    checkLargeFrame(a);
     if (a.width != 640 || a.height != 360) throw new AssertionError();
     for (int n = 0; n < header.length; n++) {
       try {
@@ -68,6 +110,7 @@ public final class AvcTest {
       next[9] = (byte) (0xfc | (prefix - 1));
       Avc changed = new Avc(next);
       checkRotation(changed, prefix);
+      checkDirect(changed, prefix);
       if (!Arrays.equals(a.sps, changed.sps) || !Arrays.equals(a.pps, changed.pps))
         throw new AssertionError();
       byte[] frame = new byte[5 + prefix + 2];
@@ -79,6 +122,6 @@ public final class AvcTest {
       if (!Arrays.equals(changed.frame(frame), new byte[] {0, 0, 0, 1, 65, 10}))
         throw new AssertionError("prefix " + prefix);
     }
-    System.out.println("PASS SPS cropping, truncation, NAL lengths and in-band rotation");
+    System.out.println("PASS SPS cropping, truncation, NAL lengths, rotation and direct key frame writes");
   }
 }

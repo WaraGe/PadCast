@@ -9,6 +9,8 @@ public final class Avc {
   public int width, height;
   public byte[] sps, pps;
   private int length;
+  static final int MAX_FRAME_SIZE = 4 * 1024 * 1024;
+  private static final byte[] START_CODE = {0, 0, 0, 1};
 
   private static IOException invalid() {
     return new IOException("AVC");
@@ -85,21 +87,39 @@ public final class Avc {
     return this;
   }
 
-  public byte[] frame(byte[] data) throws IOException {
-    int p = 5;
-    ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
-    while (p < data.length) {
+  private int frameSize(byte[] data) throws IOException {
+    int size = 0;
+    for (int p = 5; p < data.length; ) {
+      int n = nalLength(data, p);
+      if (n > MAX_FRAME_SIZE - size - START_CODE.length) throw invalid();
+      size += START_CODE.length + n;
+      p += length + n;
+    }
+    if (size == 0) throw invalid();
+    return size;
+  }
+
+  private void putFrame(byte[] data, ByteBuffer out) throws IOException {
+    for (int p = 5; p < data.length; ) {
       int n = nalLength(data, p);
       p += length;
-      if (out.size() + 4 + n > 4194304) throw invalid();
-      out.write(0);
-      out.write(0);
-      out.write(0);
-      out.write(1);
-      out.write(data, p, n);
+      out.put(START_CODE);
+      out.put(data, p, n);
       p += n;
     }
-    return out.toByteArray();
+  }
+
+  // Return the required Annex B size. Leave the codec buffer untouched if it is too small.
+  public int writeFrame(byte[] data, ByteBuffer out) throws IOException {
+    int size = frameSize(data);
+    if (size <= out.remaining()) putFrame(data, out);
+    return size;
+  }
+
+  public byte[] frame(byte[] data) throws IOException {
+    byte[] result = new byte[frameSize(data)];
+    putFrame(data, ByteBuffer.wrap(result));
+    return result;
   }
 
   private byte[] rbsp;
