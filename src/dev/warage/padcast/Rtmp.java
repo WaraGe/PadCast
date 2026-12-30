@@ -2,19 +2,39 @@ package dev.warage.padcast;
 
 import java.io.*;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.*;
+import java.util.function.LongSupplier;
 
 /** One RTMP/AMF0 publishing session. No playback, forwarding or file output. */
 public final class Rtmp {
   public interface Sink {
     void published();
 
+    // Recording sinks have no decoder. Playback sinks wait for the first rendered frame.
+    default boolean waitingForVideo() {
+      return false;
+    }
+
+    default boolean hasPendingVideo() {
+      return false;
+    }
+
+    default void drainVideo() {}
+
+    default boolean hasPendingAudio() {
+      return false;
+    }
+
+    default void drainAudio() {}
+
     void packet(boolean video, byte[] data, long millis) throws IOException;
   }
 
   private static final int LIMIT = 4 * 1024 * 1024;
+  private static final int OUTPUT_POLL_MS = 50;
 
   private static final class Chunk {
     long clock, delta;
@@ -31,15 +51,87 @@ public final class Rtmp {
   private final String key;
   private boolean accepted, connected;
   private int unit = 128, reserved;
-  private long received, acknowledged, window = 2500000;
-  private final long deadline = System.nanoTime() + 12000000000L;
+  // Our outgoing window does not request acknowledgements on the publisher's behalf.
+  // Unread replies at shutdown can make a sender reset TCP before its last frame arrives.
+  private long received, acknowledged, window;
+  private final LongSupplier clock;
+  private long deadline, lastOutputPoll;
+  private boolean starting = true;
+  private boolean finishing;
+  private int readTimeout;
 
   public Rtmp(Socket s, String key, Sink sink) throws IOException {
+    this(s, key, sink, System::nanoTime);
+  }
+
+  Rtmp(Socket s, String key, Sink sink, LongSupplier clock) throws IOException {
+    this.clock = clock;
     this.socket = s;
     this.key = key;
     this.sink = sink;
-    in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
+    // Cap each underlying read, even inside readFully. A ping or partial message must not
+    // restart the first-frame timer and hold the only receiver slot indefinitely.
+    InputStream timed =
+        new FilterInputStream(s.getInputStream()) {
+          @Override
+          public int read(byte[] b, int off, int len) throws IOException {
+            if (finishing) return super.read(b, off, len);
+            if (!starting && !hasPendingOutput()) {
+              setReadTimeout(15000);
+              return super.read(b, off, len);
+            }
+            // Retry the same read, including mid-chunk, without resetting the idle deadline.
+            long idleEnd = clock.getAsLong() + 15_000_000_000L;
+            while (true) {
+              long remaining = starting ? remainingNanos() : idleEnd - clock.getAsLong();
+              if (remaining <= 0) throw new SocketTimeoutException("RTMP idle");
+              int ms = (int) ((remaining + 999_999L) / 1_000_000L);
+              boolean poll = accepted && hasPendingOutput();
+              if (!accepted) ms = Math.min(ms, 6500);
+              // At normal frame rates the next packet usually arrives before this wake-up.
+              setReadTimeout(poll ? Math.min(ms, OUTPUT_POLL_MS) : ms);
+              try {
+                int count = super.read(b, off, len);
+                // Short reads may keep succeeding without completing the next packet.
+                // Service the decoder on elapsed time as well as socket timeouts.
+                if (count > 0
+                    && poll
+                    && clock.getAsLong() - lastOutputPoll >= OUTPUT_POLL_MS * 1_000_000L)
+                  pollOutput();
+                return count;
+              } catch (SocketTimeoutException timeout) {
+                if (poll) pollOutput();
+                else if (starting && accepted) throw new IOException("NO_VIDEO", timeout);
+                else throw timeout;
+              }
+            }
+          }
+        };
+    in = new DataInputStream(new BufferedInputStream(timed, 65536));
     out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream()));
+  }
+
+  private void setReadTimeout(int ms) throws IOException {
+    if (ms == readTimeout) return;
+    socket.setSoTimeout(ms);
+    readTimeout = ms;
+  }
+
+  private boolean hasPendingOutput() {
+    return sink.hasPendingVideo() || sink.hasPendingAudio();
+  }
+
+  private void pollOutput() {
+    if (sink.hasPendingVideo()) sink.drainVideo();
+    if (sink.hasPendingAudio()) sink.drainAudio();
+    lastOutputPoll = clock.getAsLong();
+    if (starting && !sink.waitingForVideo()) starting = false;
+  }
+
+  private long remainingNanos() throws IOException {
+    long left = deadline - clock.getAsLong();
+    if (left <= 0) throw new IOException(accepted ? "NO_VIDEO" : "Timeout");
+    return left;
   }
 
   private int u8() throws IOException {
@@ -171,7 +263,6 @@ public final class Rtmp {
           throw new IOException("KEY");
         }
         accepted = true;
-        socket.setSoTimeout(15000);
         control(4, 1, 0);
         reply(
             1,
@@ -182,15 +273,43 @@ public final class Rtmp {
               "level", "status", "code", "NetStream.Publish.Start", "description", "Publishing"
             });
         sink.published();
+        starting = sink.waitingForVideo();
+        deadline = clock.getAsLong() + 15_000_000_000L;
+        setReadTimeout(15000);
         break;
       case "FCUnpublish":
+        finishing = true;
+        finishPublisher();
+        throw new EOFException();
       case "deleteStream":
       case "closeStream":
         throw new EOFException();
     }
   }
 
+  private void finishPublisher() throws IOException {
+    // FFmpeg may send deleteStream in a separate write after FCUnpublish.
+    // Give that final write a short grace period, without holding the next sender indefinitely.
+    if (!accepted) return;
+    long end = System.nanoTime() + 200_000_000L;
+    byte[] tail = new byte[4096];
+    int used = 0;
+    while (used < tail.length) {
+      long left = end - System.nanoTime();
+      if (left <= 0) return;
+      socket.setSoTimeout((int) Math.max(1L, left / 1_000_000L));
+      try {
+        int n = in.read(tail, used, tail.length - used);
+        if (n < 0) return;
+        used += n;
+      } catch (java.net.SocketTimeoutException done) {
+        return;
+      }
+    }
+  }
+
   private void dispatch(Chunk c) throws IOException {
+    if (accepted && c.type != 8 && c.type != 9 && hasPendingOutput()) pollOutput();
     DataInputStream d = new DataInputStream(new ByteArrayInputStream(c.data));
     switch (c.type) {
       case 1:
@@ -218,13 +337,44 @@ public final class Rtmp {
         break;
       case 8:
       case 9:
-        if (accepted) sink.packet(c.type == 9, c.data, c.clock);
+        if (accepted) {
+          sink.packet(c.type == 9, c.data, c.clock);
+          if (c.type == 9) {
+            // Video may keep arriving after the last AAC packet, preventing socket timeouts.
+            if (sink.hasPendingAudio()) sink.drainAudio();
+            lastOutputPoll = clock.getAsLong();
+          }
+          if (starting && !sink.waitingForVideo()) {
+            starting = false;
+            setReadTimeout(15000);
+          }
+        }
         break;
     }
   }
 
+  private void acknowledge() throws IOException {
+    control(3, received, 0);
+    acknowledged = received;
+  }
+
+  private void readPayload(Chunk chunk, int length) throws IOException {
+    // The sender can pause for an acknowledgement inside a single large RTMP chunk.
+    // Keep the RTMP boundary intact while splitting the underlying socket reads.
+    while (length > 0) {
+      long credit = window - (received - acknowledged);
+      boolean split = window != 0 && length > credit;
+      int part = split ? (int) Math.max(0, credit) : length;
+      in.readFully(chunk.data, chunk.pos, part);
+      chunk.pos += part;
+      received += part;
+      length -= part;
+      if (split) acknowledge();
+    }
+  }
+
   public void run() throws IOException {
-    socket.setSoTimeout(6500);
+    deadline = clock.getAsLong() + 12_000_000_000L;
     socket.setTcpNoDelay(true);
     if (in.readUnsignedByte() != 3) throw new IOException("RTMP version");
     byte[] c1 = new byte[1536], s1 = new byte[1536];
@@ -238,7 +388,7 @@ public final class Rtmp {
     in.readFully(c1);
     received = 3073;
     while (!socket.isClosed()) {
-      if (!accepted && System.nanoTime() > deadline) throw new IOException("Timeout");
+      if (starting) remainingNanos();
       int b = u8(), fmt = b >>> 6, cs = b & 63;
       if (cs == 0) cs = 64 + u8();
       else if (cs == 1) cs = 64 + u8() + (u8() << 8);
@@ -269,10 +419,7 @@ public final class Rtmp {
         c.data = new byte[c.size];
         c.pos = 0;
       }
-      int n = Math.min(unit, c.size - c.pos);
-      in.readFully(c.data, c.pos, n);
-      c.pos += n;
-      received += n;
+      readPayload(c, Math.min(unit, c.size - c.pos));
       if (c.pos == c.size) {
         dispatch(c);
         if (c.data != null) {
@@ -280,10 +427,9 @@ public final class Rtmp {
           c.data = null;
         }
       }
-      if (received - acknowledged >= window / 2) {
-        control(3, received, 0);
-        acknowledged = received;
-      }
+      // Leave room for another chunk and its largest header before the peer has to pause.
+      long ackAt = Math.max(window / 2, window - unit - 18L);
+      if (window != 0 && received - acknowledged >= ackAt) acknowledge();
     }
   }
 }

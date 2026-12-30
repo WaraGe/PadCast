@@ -9,10 +9,18 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{classes,dex,assets} build
 cp docs/ZXING-LICENSE.txt "$work/assets/"
 zxing=${ZXING_JAR:-build/core-3.5.3.jar}
+verify_zxing() {
+  echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $1" | sha256sum -c -
+}
 if [[ ! -f "$zxing" ]]; then
- curl --fail --location --silent --show-error https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o "$zxing"
+  curl --fail --location --silent --show-error --retry 3 --retry-max-time 60 \
+    --connect-timeout 10 --max-time 45 \
+    https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o "$work/core.jar"
+  verify_zxing "$work/core.jar"
+  mv "$work/core.jar" "$zxing"
+else
+  verify_zxing "$zxing"
 fi
-echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $zxing" | sha256sum -c -
 "$bt/aapt2" compile --dir res -o "$work/res.zip"
 "$bt/aapt2" link --manifest AndroidManifest.xml -I "$jar" --java "$work" -A "$work/assets" -o "$work/base.apk" "$work/res.zip"
 if [[ -n ${ECJ:-} ]]; then compiler=(java -jar "$ECJ" -1.8 -proc:none); else compiler=(javac --release 8); fi

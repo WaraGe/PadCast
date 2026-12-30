@@ -1,0 +1,63 @@
+name: PadCast receiver checks
+on:
+  push:
+    branches: ['feature/padcast-0.2-receiver']
+permissions:
+  contents: read
+concurrency:
+  group: padcast-receiver-checks-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  receiver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Reuse ZXing Core across builds
+        uses: actions/cache@v5
+        with:
+          path: build/core-3.5.3.jar
+          key: padcast-zxing-${{ hashFiles('build.sh') }}
+      - name: Prepare build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build and test portrait and landscape playback
+        run: |
+          bash build.sh
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -p 4 build/PadCast-unsigned.apk
+          bash tests/test.sh
+      - name: Repeat builds with different publisher settings
+        run: |
+          for n in 95 96 192 289 382 575 576 671 1152 1247; do
+            bash build.sh
+            bash tests/matrix.sh "$n"
+          done
+      - name: Test uncapped sender shutdown
+        run: |
+          for n in {1..5}; do
+            PAD_BURST=1 bash tests/matrix.sh 95
+          done
+  reconnect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Exercise repeated sender shutdown alongside the builds
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          bash tests/soak.sh 420 5

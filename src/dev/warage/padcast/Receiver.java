@@ -4,7 +4,7 @@ import android.view.Surface;
 import java.io.*;
 import java.net.*;
 
-final class Receiver extends Thread {
+final class Receiver implements ReceiverWorker.Session {
   private final InetAddress address;
   private final String key;
   private final Surface surface;
@@ -12,11 +12,10 @@ final class Receiver extends Thread {
   private volatile boolean stopped, muted;
   private volatile ServerSocket server;
   private volatile Socket peer;
-  private volatile Player player;
+  private Player player;
 
   Receiver(
       InetAddress address, String key, Surface surface, boolean muted, Player.Events listener) {
-    super("PadCast LAN");
     this.address = address;
     this.key = key;
     this.surface = surface;
@@ -24,13 +23,19 @@ final class Receiver extends Thread {
     events = listener;
   }
 
-  void mute(boolean value) {
+  @Override
+  public synchronized void mute(boolean value) {
     muted = value;
-    Player p = player;
-    if (p != null) p.muted = value;
+    if (player != null) player.mute(value);
   }
 
-  void shutdown() {
+  private synchronized void attach(Player next) {
+    player = next;
+    if (next != null) next.mute(muted);
+  }
+
+  @Override
+  public void shutdown() {
     stopped = true;
     close(server);
     close(peer);
@@ -44,12 +49,15 @@ final class Receiver extends Thread {
       }
   }
 
+  @Override
   public void run() {
+    boolean listening = false;
     try (ServerSocket s = new ServerSocket()) {
       server = s;
       if (stopped) return;
       s.setReuseAddress(true);
       s.bind(new InetSocketAddress(address, 1935), 1);
+      listening = true;
       events.status("ready");
       while (!stopped) {
         try (Socket socket = s.accept()) {
@@ -57,23 +65,25 @@ final class Receiver extends Thread {
           if (stopped) return;
           if (!socket.getInetAddress().isSiteLocalAddress()) continue;
           try (Player decoder = new Player(surface, events, muted)) {
-            player = decoder;
+            attach(decoder);
             new Rtmp(socket, key, decoder).run();
           } catch (IOException | RuntimeException e) {
             if (!stopped)
               events.status(
-                  "KEY".equals(e.getMessage())
-                      ? "key"
-                      : "AVC".equals(e.getMessage())
-                          ? "format"
-                          : e instanceof EOFException ? "ended" : "retry");
+                  "NO_VIDEO".equals(e.getMessage())
+                      ? "noVideo"
+                      : "KEY".equals(e.getMessage())
+                          ? "key"
+                          : "AVC".equals(e.getMessage())
+                              ? "format"
+                              : e instanceof EOFException ? "ended" : "retry");
           } finally {
-            player = null;
+            attach(null);
           }
         }
       }
     } catch (IOException | RuntimeException e) {
-      if (!stopped) events.status("bind");
+      if (!stopped) events.status(listening ? "listenerLost" : "bind");
     }
   }
 }
