@@ -697,6 +697,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     final TextView address = text("", 14, LIGHT, true);
     final TextView action;
     boolean available;
+    boolean initialized;
 
     LanCard(LinearLayout left) {
       address.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -722,6 +723,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     void update(Map<InetAddress, Long> current) {
+      // Keep the last known choice visible when ConnectivityManager returned a
+      // partial snapshot. A retry will refresh the card once the scan completes.
+      if (initialized && networkScanIncomplete) return;
       InetAddress selected = lan.display(current);
       boolean multiple = current.size() > 1;
       available = selected != null;
@@ -734,7 +738,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
       String buttonLabel =
           available ? t("수신 시작", "Start receiver") : t("다시 확인", "Check again");
       if (!buttonLabel.contentEquals(action.getText())) action.setText(buttonLabel);
-      if (multiple == address.isClickable()) return;
+      if (multiple == address.isClickable()) {
+        initialized = true;
+        return;
+      }
       if (multiple) {
         textAction(address, LIGHT);
         address.setOnClickListener(
@@ -751,6 +758,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         address.setFocusable(false);
         address.setAccessibilityDelegate(null);
       }
+      initialized = true;
     }
   }
 
