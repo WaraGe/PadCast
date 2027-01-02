@@ -748,6 +748,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             v -> {
               if (!v.isAttachedToWindow()) return;
               Map<InetAddress, Long> latest = addresses();
+              // A partial scan can still match the displayed list. Keep selection and label in sync.
+              if (networkScanIncomplete) return;
               lan.next(latest);
               update(latest);
             });
