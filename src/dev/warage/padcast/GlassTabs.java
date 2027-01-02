@@ -16,14 +16,13 @@ import java.util.function.IntConsumer;
 final class GlassTabs extends CappedLinearLayout {
   private final float d;
   private final IntConsumer action;
-  private final int slop;
+  private final TabGesture gesture;
   private final TextView[] items;
   private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final RectF lens = new RectF();
   private Shader fill, rim;
   private int selected, pointer = -1;
-  private float position, grab, startX, startY;
-  private boolean dragging;
+  private float position, grab;
   private ValueAnimator motion, wave;
   private float progress = 1;
   private final Path clip = new Path();
@@ -33,7 +32,7 @@ final class GlassTabs extends CappedLinearLayout {
     super(context, icons ? 440 : 420);
     this.action = action;
     d = getResources().getDisplayMetrics().density;
-    slop = ViewConfiguration.get(context).getScaledTouchSlop();
+    gesture = new TabGesture(ViewConfiguration.get(context).getScaledTouchSlop());
     items = new TextView[labels.length];
     setOrientation(HORIZONTAL);
     setGravity(Gravity.CENTER_VERTICAL);
@@ -200,10 +199,9 @@ final class GlassTabs extends CappedLinearLayout {
     int type = e.getActionMasked();
     if (type == MotionEvent.ACTION_DOWN) {
       pointer = e.getPointerId(0);
-      startX = e.getX();
-      startY = e.getY();
-      dragging = false;
-      animateTo(Math.round(at(startX)), 1);
+      int tab = Math.round(at(e.getX()));
+      gesture.begin(e.getX(), e.getY(), tab);
+      animateTo(tab, 1);
       return true;
     }
     int id = e.findPointerIndex(pointer);
@@ -217,17 +215,22 @@ final class GlassTabs extends CappedLinearLayout {
     }
     float x = e.getX(id), y = e.getY(id);
     if (type == MotionEvent.ACTION_MOVE) {
-      if (!dragging && Math.abs(x - startX) > slop && Math.abs(x - startX) > Math.abs(y - startY)) {
-        dragging = true;
+      boolean wasDragging = gesture.dragging();
+      if (!gesture.move(x, y)) {
+        pointer = -1;
+        animateTo(selected, 0);
+        return true;
+      }
+      if (!wasDragging && gesture.dragging()) {
         getParent().requestDisallowInterceptTouchEvent(true);
         if (motion != null) motion.cancel();
       }
-      if (dragging) update(at(x), 1);
+      if (gesture.dragging()) update(at(x), 1);
     } else if (type == MotionEvent.ACTION_UP) {
       pointer = -1;
-      if (y < -slop || y > getHeight() + slop || (!dragging && Math.abs(y - startY) > slop))
-        animateTo(selected, 0);
-      else items[Math.round(at(x))].performClick();
+      int target = gesture.release(x, y, getWidth(), getHeight(), Math.round(at(x)));
+      if (target < 0) animateTo(selected, 0);
+      else items[target].performClick();
     }
     return true;
   }

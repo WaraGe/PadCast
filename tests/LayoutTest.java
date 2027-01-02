@@ -53,7 +53,36 @@ public final class LayoutTest {
     }
   }
 
+  private static void checkTabGestures() {
+    // 100 px tabs, 8 px insets. Try the connection switch and bottom navigation.
+    for (int count : new int[] {2, 3}) {
+      int width = 16 + 100 * count;
+      TabGesture touch = new TabGesture(8);
+      touch.begin(107, 30, 0);
+      if (!touch.move(109, 30) || touch.dragging() || touch.release(109, 30, width, 64, 1) != 0)
+        throw new AssertionError("Tap jitter changed tabs");
+      for (int x : new int[] {-9, width + 9}) {
+        touch.begin(58, 30, 0);
+        if (!touch.move(158, 30) || !touch.dragging()
+            || touch.release(x, 30, width, 64, x < 0 ? 0 : count - 1) != -1)
+          throw new AssertionError("Release outside tab bar selected an edge");
+      }
+      touch.begin(58, 30, 0);
+      if (touch.move(61, 48)) throw new AssertionError("Vertical scroll retained pointer");
+      touch.begin(58, 30, 0);
+      if (!touch.move(149, 30) || touch.release(158, 30, width, 64, 1) != 1)
+        throw new AssertionError("Horizontal drag failed");
+      touch.begin(158, 30, 1);
+      if (touch.release(58, 30, width, 64, 0) != 0)
+        throw new AssertionError("Fast swipe failed");
+      touch.begin(58, 30, 0);
+      if (touch.release(58, 60, width, 64, 0) != -1)
+        throw new AssertionError("Vertical release clicked a tab");
+    }
+  }
+
   public static void main(String[] args) {
+    checkTabGestures();
     checkStreamKey();
     checkResize();
     checkPip(1920, 1080, 1778);
