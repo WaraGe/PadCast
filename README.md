@@ -12,11 +12,35 @@ Android 9+ · v0.1.0
 
 [![APK 내려받기](https://img.shields.io/badge/APK_%EB%82%B4%EB%A0%A4%EB%B0%9B%EA%B8%B0-0.1.0-111827?style=for-the-badge&logo=android&logoColor=white)](https://github.com/WaraGe/PadCast/raw/main/dist/PadCast-0.1.0.apk)　[![SHA-256](https://img.shields.io/badge/SHA--256_%ED%99%95%EC%9D%B8-1ac9c454-087B76?style=for-the-badge&logo=gnubash&logoColor=white)](dist/PadCast-0.1.0.apk.sha256)
 
-[설치](#install) · [사용법](#usage) · [주요 기능](#features) · [연결이 안 될 때](#help) · [변경 기록](https://github.com/WaraGe/PadCast/commits/main)
+[화면](#앱-화면) · [설치](#install) · [사용법](#usage) · [주요 기능](#features) · [연결이 안 될 때](#help) · [변경 기록](https://github.com/WaraGe/PadCast/commits/main)
 
 </div>
 
 PadCast는 안드로이드 태블릿을 RTMP 수신기로 만듭니다. 태블릿의 1935 포트로 들어온 H.264·AAC 스트림을 화면에 바로 재생하고, 아이폰에서는 RTMP로 화면을 보내는 앱(Larix Screencaster 등)으로 송신합니다. 같은 Wi-Fi 안에서만 동작하며 영상을 저장하거나 외부로 재전송하지 않습니다.
+
+## 앱 화면
+
+<div align="center">
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/screenshots/padcast-01-idle.png" width="230" alt="수신 탭 (수신 꺼짐)"><br><sub>수신 대기</sub></td>
+    <td align="center"><img src="docs/screenshots/padcast-02-stream-key.png" width="230" alt="수신 중 스트림 키와 RTMP 주소"><br><sub>스트림 키 · RTMP 주소</sub></td>
+    <td align="center"><img src="docs/screenshots/padcast-03-qr.png" width="230" alt="RTMP 주소 QR 코드"><br><sub>RTMP 주소 QR</sub></td>
+  </tr>
+</table>
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/screenshots/padcast-04-guide.png" width="230" alt="사용법 탭"><br><sub>사용법</sub></td>
+    <td align="center"><img src="docs/screenshots/padcast-05-settings.png" width="230" alt="설정 탭"><br><sub>설정</sub></td>
+    <td align="center"><img src="docs/screenshots/padcast-tour.gif" width="230" alt="수신 시작부터 QR까지 시연 GIF"><br><sub>수신 시작 → QR (GIF)</sub></td>
+  </tr>
+</table>
+
+<sub>실제 Android 에뮬레이터(태블릿 1080×1728)에서 v0.1.0 APK를 실행해 캡처한 화면입니다.</sub>
+
+</div>
 
 <a id="features"></a>
 
