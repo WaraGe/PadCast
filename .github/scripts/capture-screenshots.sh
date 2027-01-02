@@ -22,6 +22,20 @@ rm -f "$OUT"/padcast-*.png "$OUT"/padcast-tour.gif "$DBG"/ui-*.xml "$DBG"/tour.m
 log() { printf '[capture] %s\n' "$*"; }
 warn() { printf '[capture] WARN: %s\n' "$*" >&2; }
 
+# The runner image may not ship ffmpeg; the GIF step needs ffmpeg + ffprobe.
+ensure_ffmpeg() {
+  if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then return 0; fi
+  log "ffmpeg not found - installing it with apt-get"
+  sudo apt-get update -qq > "$DBG/apt-update.log" 2>&1 || true
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg > "$DBG/apt-ffmpeg.log" 2>&1 || true
+  if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+    log "ffmpeg installed: $(ffmpeg -version 2>/dev/null | head -1)"
+    return 0
+  fi
+  warn "ffmpeg is still unavailable after apt-get"
+  return 1
+}
+
 # ---------------------------------------------------------------- emulator ready
 adb wait-for-device
 for _ in $(seq 1 150); do
@@ -35,6 +49,8 @@ adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
 adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
 adb shell input keyevent 82 >/dev/null 2>&1 || true
 sleep 2
+
+ensure_ffmpeg || true
 
 # ---------------------------------------------------------------- UI helpers
 dump_ui() {
@@ -149,7 +165,26 @@ if [ "$got" != "$want" ]; then warn "APK sha256 mismatch: $got != $want"; exit 1
 log "APK sha256 verified: $got"
 log "installing $APK"
 adb install --no-incremental -r "$APK" 2>&1 | tee "$DBG/install.log"
-adb shell pm list packages | tr -d '\r' | grep -qx "package:$PKG" || { warn "package $PKG is not installed"; exit 1; }
+# Read the package list into a file first: grepping a live adb pipe with -q can
+# close the pipe early and fail under `set -o pipefail`.
+adb shell pm list packages 2>&1 | tr -d '\r' > "$DBG/packages.txt" || true
+pkg_found=0
+for _ in 1 2 3 4 5; do
+  if grep -qx "package:$PKG" "$DBG/packages.txt"; then pkg_found=1; break; fi
+  sleep 2
+  adb shell pm list packages 2>&1 | tr -d '\r' > "$DBG/packages.txt" || true
+done
+if [ "$pkg_found" != 1 ]; then
+  if grep -q 'Success' "$DBG/install.log"; then
+    warn "install reported Success but $PKG was not listed by pm - continuing and logging"
+    grep -i 'warage\|padcast' "$DBG/packages.txt" > "$DBG/packages-match.txt" || true
+  else
+    warn "package $PKG is not installed"
+    exit 1
+  fi
+else
+  log "package $PKG is installed"
+fi
 
 # ---------------------------------------------------------------- Korean UI
 # PadCast follows the system language; set a per-app Korean locale (API 33+).
@@ -206,7 +241,8 @@ if [ "$KO" != 1 ]; then
     adb shell 'setprop persist.sys.locale ko-KR; setprop ctl.restart zygote' >/dev/null 2>&1 || true
     sleep 10; adb wait-for-device
     for _ in $(seq 1 90); do
-      adb shell pm path android 2>/dev/null | tr -d '\r' | grep -q '^package:' && break
+      adb shell pm path android 2>/dev/null | tr -d '\r' > "$DBG/pm-path.txt" || true
+      grep -q '^package:' "$DBG/pm-path.txt" && break
       sleep 2
     done
     sleep 12
