@@ -26,12 +26,21 @@ final class LanSelection {
 
   private Map<InetAddress, Long> shown = Collections.emptyMap();
   private InetAddress selected;
+  private boolean checking;
 
   boolean changed(Map<InetAddress, Long> current) {
-    return !shown.equals(current);
+    // A completed retry must also clear the pending label when the list stayed the same.
+    return checking || !shown.equals(current);
   }
 
-  InetAddress display(Map<InetAddress, Long> current) {
+  boolean hasAlternatives() {
+    return shown.size() > 1;
+  }
+
+  InetAddress display(Map<InetAddress, Long> current, boolean incomplete) {
+    // The selection outlives a home card. Never seed a new card from a partial scan.
+    checking = incomplete;
+    if (incomplete) return selected;
     if (changed(current)) {
       shown = new LinkedHashMap<>(current);
       if (!shown.containsKey(selected))
@@ -42,7 +51,7 @@ final class LanSelection {
 
   // A tap belongs to the choices on screen. Refresh the card if those choices changed.
   InetAddress next(Map<InetAddress, Long> current) {
-    if (shown.size() < 2 || changed(current)) return null;
+    if (!hasAlternatives() || changed(current)) return null;
     List<InetAddress> addresses = new ArrayList<>(shown.keySet());
     selected = addresses.get((addresses.indexOf(selected) + 1) % addresses.size());
     return selected;

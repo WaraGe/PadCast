@@ -55,7 +55,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     if (!started || isFinishing() || air) return;
     Map<InetAddress, Long> current = addresses();
     if (networkScanIncomplete) {
-      networkChecks.retry();
+      // addresses() scheduled a retry. Keep a live receiver on its original binding.
       return;
     }
     if (sessions.active()) {
@@ -629,6 +629,60 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     home();
   }
 
+  // This is a snapshot of the tablet's default route, not an AirPlay discovery probe.
+  private String airNetworkHint() {
+    try {
+      ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+      Network active = cm == null ? null : cm.getActiveNetwork();
+      NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
+      if (caps != null) {
+        // A VPN may also report the underlying Wi-Fi transport.
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+          return t("VPN 사용 중 · 로컬 네트워크 접근이 허용되는지 확인하세요.",
+              "VPN active. Check that it allows local network access.");
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+          return t("기본 연결은 유선 LAN입니다. 아이폰과 같은 공유기인지 확인하세요.",
+              "Ethernet is the default. Check that the iPhone uses the same router.");
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+          return t("기본 연결은 Wi-Fi입니다. 아이폰에서도 같은 Wi-Fi를 선택하세요.",
+              "Wi-Fi is the default. Select the same Wi-Fi on your iPhone.");
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+          return t("기본 연결은 모바일 데이터입니다. Wi-Fi 연결을 확인하세요.",
+              "Mobile data is the default. Check your Wi-Fi connection.");
+      }
+    } catch (RuntimeException unavailable) {
+      // Network access can change while reading the default route.
+    }
+    return t("기본 연결을 확인할 수 없습니다. Wi-Fi 설정을 확인하세요.",
+        "Default network unknown. Check Wi-Fi settings.");
+  }
+
+  private void checkAirPlay() {
+    if (!air || !canShowHomeDialog()) return;
+    String receiver =
+        airIntent() == null
+            ? t("수신 앱을 열 수 없습니다. 태블릿에 설치되어 있는지 확인하세요.",
+                "Receiver unavailable. Check its installation on the tablet.")
+            : t("수신 앱을 열 수 있습니다. 앱에서 수신을 켜고 표시된 이름을 확인하세요.",
+                "Receiver available. Open it, start reception and check its name.");
+    showHomeDialog(
+        new AlertDialog.Builder(this)
+            .setTitle(t("AirPlay 연결 점검", "AirPlay connection check"))
+            .setMessage(
+                receiver + "\n\n" + airNetworkHint() + "\n\n"
+                    + t("아이폰의 화면 미러링 목록에 이름이 없으면 게스트 Wi-Fi나 기기 간 통신 차단 여부를 확인하세요.",
+                        "If the name is missing from Screen Mirroring on iPhone, check for guest Wi-Fi or client isolation."))
+            .setNeutralButton(
+                t("Wi-Fi 설정", "Wi-Fi settings"),
+                (dialog, which) -> {
+                  try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));
+                  } catch (ActivityNotFoundException | SecurityException unavailable) {
+                    toast(t("설정에서 Wi-Fi를 직접 확인하세요.", "Check Wi-Fi in Settings."));
+                  }
+                }));
+  }
+
   private void airCards(LinearLayout left, LinearLayout right) {
     feature(
         left,
@@ -647,6 +701,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 : t("GitHub에서 수신 앱 받기", "Get receiver on GitHub"),
             true,
             v -> openAir()));
+    gap(left, 8);
+    left.addView(button(t("연결 점검", "Check connection"), false, v -> checkAirPlay()));
     right.addView(text(t("연결 순서", "How to connect"), 20, INK, true));
     step(
         right,
@@ -697,7 +753,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     final TextView address = text("", 14, LIGHT, true);
     final TextView action;
     boolean available;
-    boolean initialized;
 
     LanCard(LinearLayout left) {
       address.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -715,7 +770,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 if (available) start();
                 else {
                   update(addresses());
-                  if (!available) toast(t("사용 가능한 LAN 주소가 없습니다.", "No LAN address available."));
+                  if (!available && !networkScanIncomplete)
+                    toast(t("사용 가능한 LAN 주소가 없습니다.", "No LAN address available."));
                 }
               });
       left.addView(action);
@@ -723,25 +779,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     void update(Map<InetAddress, Long> current) {
-      // Keep the last known choice visible when ConnectivityManager returned a
-      // partial snapshot. A retry will refresh the card once the scan completes.
-      if (initialized && networkScanIncomplete) return;
-      InetAddress selected = lan.display(current);
-      boolean multiple = current.size() > 1;
+      InetAddress selected = lan.display(current, networkScanIncomplete);
+      boolean multiple = !networkScanIncomplete && lan.hasAlternatives();
       available = selected != null;
       String label =
           available
               ? "LAN    " + selected.getHostAddress()
               : t("사용 가능한 LAN 주소 없음", "No LAN address available");
-      if (multiple) label += t("   ·   주소 변경", "   ·   Change address");
+      if (networkScanIncomplete)
+        label = (available ? label + "   ·   " : "") + t("네트워크 확인 중", "Checking network");
+      else if (multiple) label += t("   ·   주소 변경", "   ·   Change address");
       if (!label.contentEquals(address.getText())) address.setText(label);
       String buttonLabel =
           available ? t("수신 시작", "Start receiver") : t("다시 확인", "Check again");
       if (!buttonLabel.contentEquals(action.getText())) action.setText(buttonLabel);
-      if (multiple == address.isClickable()) {
-        initialized = true;
-        return;
-      }
+      if (multiple == address.isClickable()) return;
       if (multiple) {
         textAction(address, LIGHT);
         address.setOnClickListener(
@@ -760,7 +812,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         address.setFocusable(false);
         address.setAccessibilityDelegate(null);
       }
-      initialized = true;
     }
   }
 
